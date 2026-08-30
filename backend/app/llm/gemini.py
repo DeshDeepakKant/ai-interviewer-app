@@ -5,6 +5,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from typing import Any
 
 import httpx2
 from google import genai
@@ -54,10 +55,61 @@ def create_client(
     return genai.Client(api_key=api_key, vertexai=False, http_options=options)
 
 
+def split_keys(text: str) -> list[str]:
+    """One key, or several separated by commas, in the order given."""
+    return list(dict.fromkeys(part.strip() for part in text.split(",") if part.strip()))
+
+
+class KeyRing:
+    """Several Gemini keys used in turn. A call that one key refuses for quota moves on."""
+
+    def __init__(self, clients: Sequence[genai.Client]) -> None:
+        if not clients:
+            raise ValueError("KeyRing needs at least one client")
+        self._clients = list(clients)
+        self._next = 0
+
+    @property
+    def aio(self) -> "_AsyncApi":
+        return _AsyncApi(self)
+
+    async def _call(self, method: str, **kwargs: Any) -> Any:
+        count = len(self._clients)
+        start = self._next
+        self._next = (start + 1) % count  # the next call starts with the next key
+        for offset in range(count):
+            client = self._clients[(start + offset) % count]
+            try:
+                return await getattr(client.aio.models, method)(**kwargs)
+            except errors.APIError as exc:
+                if exc.code != 429 or offset == count - 1:
+                    raise
+        raise AssertionError("unreachable: the loop returns or raises")
+
+
+class _AsyncApi:
+    def __init__(self, ring: KeyRing) -> None:
+        self.models = _Models(ring)
+
+
+class _Models:
+    def __init__(self, ring: KeyRing) -> None:
+        self._ring = ring
+
+    async def generate_content(self, **kwargs: Any) -> Any:
+        return await self._ring._call("generate_content", **kwargs)
+
+    async def embed_content(self, **kwargs: Any) -> Any:
+        return await self._ring._call("embed_content", **kwargs)
+
+
+GeminiClient = genai.Client | KeyRing
+
+
 class GeminiProvider:
     def __init__(
         self,
-        client: genai.Client,
+        client: GeminiClient,
         models: Mapping[ModelTier, str],
         prices: Mapping[str, ModelPrice],
         recorder: CallRecorder,
@@ -139,7 +191,7 @@ class GeminiProvider:
 class GeminiEmbeddingProvider:
     def __init__(
         self,
-        client: genai.Client,
+        client: GeminiClient,
         model: str,
         dim: int,
         prices: Mapping[str, ModelPrice],

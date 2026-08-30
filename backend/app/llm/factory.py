@@ -8,9 +8,12 @@ from app.llm.deepseek import (
 from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeEmbeddingProvider, FakeLLMProvider
 from app.llm.gemini import (
+    GeminiClient,
     GeminiEmbeddingProvider,
     GeminiProvider,
+    KeyRing,
     create_client,
+    split_keys,
 )
 from app.llm.provider import CallRecorder, EmbeddingProvider, LLMConfigError, LLMProvider
 
@@ -28,6 +31,14 @@ def _require_prices(settings: Settings, *models: str) -> None:
             f"LLM_PRICES has no price for {', '.join(unpriced)}, "
             "so the daily budget could not count what it costs"
         )
+
+
+def _gemini(settings: Settings) -> GeminiClient:
+    """Every key in GEMINI_API_KEY, used in turn so that one key's free quota is not the limit."""
+    keys = split_keys(settings.gemini_api_key.get_secret_value())
+    if not keys:
+        raise LLMConfigError("GEMINI_API_KEY must hold at least one key")
+    return KeyRing([create_client(key) for key in keys])
 
 
 def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
@@ -56,7 +67,7 @@ def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
     )
     _require_prices(settings, settings.llm_model_fast, settings.llm_model_strong)
     return GeminiProvider(
-        create_client(settings.gemini_api_key.get_secret_value()),
+        _gemini(settings),
         {"fast": settings.llm_model_fast, "strong": settings.llm_model_strong},
         settings.llm_prices,
         recorder,
@@ -96,7 +107,7 @@ def build_embeddings(settings: Settings, recorder: CallRecorder) -> EmbeddingPro
     _require(settings, "embeddings, which always come from Gemini", "gemini_api_key", "embed_model")
     _require_prices(settings, settings.embed_model)
     return GeminiEmbeddingProvider(
-        create_client(settings.gemini_api_key.get_secret_value()),
+        _gemini(settings),
         settings.embed_model,
         settings.embed_dim,
         settings.llm_prices,

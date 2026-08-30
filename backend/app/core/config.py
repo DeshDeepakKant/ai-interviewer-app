@@ -86,7 +86,8 @@ class Settings(BaseSettings):
 
     # "fake" runs the whole app offline with canned, deterministic output
     llm_provider: Literal["gemini", "deepseek", "groq", "openrouter", "fake"] = "gemini"
-    # Also needed with DeepSeek, which has no embedding model
+    # Also needed with DeepSeek, which has no embedding model. Several keys, comma-separated,
+    # are used in turn: a key whose free quota is used up hands its calls to the next one.
     gemini_api_key: SecretStr = SecretStr("")
     deepseek_api_key: SecretStr = SecretStr("")
     groq_api_key: SecretStr = SecretStr("")

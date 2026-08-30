@@ -49,7 +49,7 @@ services:
         sync: false
       - key: DEEPSEEK_API_KEY
         sync: false
-      - key: GEMINI_API_KEY  # for embeddings, which DeepSeek does not have
+      - key: GEMINI_API_KEY  # for embeddings, which DeepSeek does not have; comma-separate several
         sync: false
       - key: LLM_MODEL_FAST
         value: deepseek-flash
