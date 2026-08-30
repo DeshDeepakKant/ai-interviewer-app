@@ -1,5 +1,10 @@
 from app.core.config import EMBED_DIM, Settings
-from app.llm.deepseek import DeepSeekProvider, create_deepseek_client
+from app.llm.deepseek import (
+    GROQ_BASE_URL,
+    OPENROUTER_BASE_URL,
+    DeepSeekProvider,
+    create_deepseek_client,
+)
 from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeEmbeddingProvider, FakeLLMProvider
 from app.llm.gemini import (
@@ -44,6 +49,8 @@ def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
             recorder,
             settings.llm_thinking_level,
         )
+    if settings.llm_provider in ("groq", "openrouter"):
+        return _openai_style(settings, recorder)
     _require(
         settings, "LLM_PROVIDER=gemini", "gemini_api_key", "llm_model_fast", "llm_model_strong"
     )
@@ -54,6 +61,28 @@ def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
         settings.llm_prices,
         recorder,
         settings.llm_thinking_level,
+    )
+
+
+def _openai_style(settings: Settings, recorder: CallRecorder) -> LLMProvider:
+    """Groq and OpenRouter take the same requests as DeepSeek, without its thinking settings."""
+    groq = settings.llm_provider == "groq"
+    key, url = (
+        (settings.groq_api_key, GROQ_BASE_URL)
+        if groq
+        else (settings.openrouter_api_key, OPENROUTER_BASE_URL)
+    )
+    name = "LLM_PROVIDER=groq" if groq else "LLM_PROVIDER=openrouter"
+    _require(settings, name, "llm_model_fast", "llm_model_strong")
+    if not key.get_secret_value():
+        raise LLMConfigError(f"{'GROQ' if groq else 'OPENROUTER'}_API_KEY must be set for {name}")
+    _require_prices(settings, settings.llm_model_fast, settings.llm_model_strong)
+    return DeepSeekProvider(
+        create_deepseek_client(key.get_secret_value(), base_url=url),
+        {"fast": settings.llm_model_fast, "strong": settings.llm_model_strong},
+        settings.llm_prices,
+        recorder,
+        thinking_level=None,
     )
 
 

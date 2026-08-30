@@ -176,11 +176,16 @@ class DeepSeekProvider:
         return Reply(choice.message.content or "", usage.prompt_tokens, usage.completion_tokens)
 
 
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+
 def create_deepseek_client(
-    api_key: str, transport: httpx2.AsyncBaseTransport | None = None
+    api_key: str, transport: httpx2.AsyncBaseTransport | None = None, base_url: str = BASE_URL
 ) -> httpx2.AsyncClient:
+    """A client for any service that speaks this request format: DeepSeek, Groq, OpenRouter."""
     return httpx2.AsyncClient(
-        base_url=BASE_URL,
+        base_url=base_url,
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=httpx2.Timeout(DEADLINE_S, connect=CONNECT_TIMEOUT_S),
         transport=transport,

@@ -26,17 +26,47 @@ class Recorder:
 
 
 @pytest.mark.parametrize(
+    ("name", "url", "key_name"),
+    [
+        ("groq", "https://api.groq.com/openai/v1", "groq_api_key"),
+        ("openrouter", "https://openrouter.ai/api/v1", "openrouter_api_key"),
+    ],
+)
+def test_groq_and_openrouter_send_their_key_to_their_own_address(
+    make_settings: Callable[..., Settings], name: str, url: str, key_name: str
+) -> None:
+    settings = make_settings(llm_provider=name, **KEYS, **{key_name: "their-key"})
+    llm = build_llm(settings, Recorder())
+    assert isinstance(llm, DeepSeekProvider)
+    assert str(llm._client.base_url).rstrip("/") == url
+    assert llm._client.headers["authorization"] == "Bearer their-key"
+
+
+@pytest.mark.parametrize(
+    ("name", "key_name"), [("groq", "groq_api_key"), ("openrouter", "openrouter_api_key")]
+)
+def test_groq_and_openrouter_need_their_key(
+    make_settings: Callable[..., Settings], name: str, key_name: str
+) -> None:
+    with pytest.raises(LLMConfigError, match=key_name.split("_")[0].upper()):
+        build_llm(make_settings(llm_provider=name, **KEYS), Recorder())
+
+
+@pytest.mark.parametrize(
     ("name", "chat", "embeddings"),
     [
         ("gemini", GeminiProvider, GeminiEmbeddingProvider),
         ("deepseek", DeepSeekProvider, GeminiEmbeddingProvider),  # it has no embedding model
+        ("groq", DeepSeekProvider, GeminiEmbeddingProvider),
+        ("openrouter", DeepSeekProvider, GeminiEmbeddingProvider),
         ("fake", FakeLLMProvider, FakeEmbeddingProvider),
     ],
 )
 def test_llm_provider_selects_the_models(
     make_settings: Callable[..., Settings], name: str, chat: type, embeddings: type
 ) -> None:
-    settings = make_settings(llm_provider=name, **KEYS)
+    keys = {"groq_api_key": "a-key", "openrouter_api_key": "a-key"}
+    settings = make_settings(llm_provider=name, **KEYS, **keys)
     assert isinstance(build_llm(settings, Recorder()), chat)
     assert isinstance(build_embeddings(settings, Recorder()), embeddings)
 
