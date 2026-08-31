@@ -37,7 +37,7 @@ lint-web:
 eval-smoke: ## Offline evals with canned model replies; fails below target (CI runs it)
 	cd backend && PYTHONPATH=.. uv run python -m evals.run smoke
 
-eval: ## Live evals with the Gemini key in .env (costs money); see evals/README.md
+eval: ## Live evals with the models and keys in .env (costs money); see evals/README.md
 	cd backend && PYTHONPATH=.. uv run python -m evals.run full
 
 api-types: ## Regenerate the frontend's types after an API change

@@ -27,7 +27,8 @@ def resume_parse(user: str) -> dict[str, Any]:
     for url in dict.fromkeys(match.rstrip(".") for match in _GITHUB_REPO.findall(text)):
         name = url.rsplit("/", 1)[-1].removesuffix(".git")
         about = [line.strip(" -•*") for line in text.splitlines() if name.lower() in line.lower()]
-        claims = [line for line in about if len(line) > 25 and not _URL.fullmatch(line)]
+        # A line that is little more than a name and a link says nothing to check
+        claims = [line for line in about if len(_URL.sub("", line)) > 25]
         projects.append(
             {
                 "name": name,
@@ -49,8 +50,13 @@ def repo_summarize(user: str) -> dict[str, Any]:
     symbols = re.findall(r"(?:def|class|function|const) (\w+)", " ".join(t for _, t in parts))
     names = ", ".join(dict.fromkeys(symbols[:4])) or "no named symbols"
     where = parts[0][0].get("path", "this repository") if parts else "this repository"
+    about = f"It contains {names}."
+    if not symbols:
+        # The file and repository prompts hold earlier summaries, not code
+        files = re.findall(r"^(\S+\.\w+): ", "\n".join(t for _, t in parts), re.MULTILINE)
+        about = f"Its main code is in {', '.join(files[:3])}." if files else ""
     return {
-        "summary": f"Demo summary of {where}. It contains {names}.",
+        "summary": f"Demo summary of {where}. {about}".strip(),
         "key_responsibilities": list(dict.fromkeys(symbols[:3])),
         "notable_decisions": [],
         "complexity": "medium",

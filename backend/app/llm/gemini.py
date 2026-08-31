@@ -1,30 +1,44 @@
 """The only module that imports google.genai."""
 
+import asyncio
+import logging
+import re
 import time
-from collections.abc import Mapping, Sequence
-from decimal import Decimal
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
+import httpx2
 from google import genai
 from google.genai import errors, types
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from app.core.config import ModelPrice
-from app.llm.prompting import load_prompt
 from app.llm.provider import (
+    EMBED_BATCH_SIZE,
     CallContext,
     CallRecord,
     CallRecorder,
     EmbedTask,
     LLMConfigError,
     LLMError,
-    LLMOutputError,
+    LLMQuotaError,
     LLMResult,
     ModelTier,
 )
+from app.llm.structured import Reply, RequestFailed, checked_json, cost_of
+
+logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_MS = 120_000
-EMBED_BATCH_SIZE = 50
-MILLION = Decimal(1_000_000)
+# How often a batch may wait for the quota. Queries give up sooner: a candidate may be waiting for
+# the next question, and the interview is locked for 300 s at most.
+QUOTA_WAITS: Mapping[EmbedTask, int] = {"document": 5, "query": 2}
+QUOTA_WAIT_S = 30.0  # when Gemini does not say how long
+QUOTA_MARGIN_S = 2.0
+MAX_QUOTA_WAIT_S = 90.0
+DAILY_QUOTA_USED_UP = (
+    "The Gemini key's free daily quota is used up. "
+    "Try again tomorrow, or enable billing on the key."
+)
 
 
 def create_client(
@@ -37,13 +51,14 @@ def create_client(
     return genai.Client(api_key=api_key, vertexai=False, http_options=options)
 
 
-def cost_of(
-    prices: Mapping[str, ModelPrice], model: str, tokens_in: int, tokens_out: int
-) -> Decimal | None:
-    price = prices.get(model)
-    if price is None:
-        return None
-    return (price.input * tokens_in + price.output * tokens_out) / MILLION
+def create_embedding_client(
+    api_key: str, http_options: types.HttpOptions | None = None
+) -> genai.Client:
+    """Like create_client, but leaves 429 to GeminiEmbeddingProvider, which waits for the quota."""
+    options = http_options or types.HttpOptions()
+    options.retry_options = options.retry_options or types.HttpRetryOptions()
+    options.retry_options.http_status_codes = [408, 500, 502, 503, 504, 529]
+    return create_client(api_key, options)
 
 
 class GeminiProvider:
@@ -72,7 +87,7 @@ class GeminiProvider:
         temperature: float = 0.2,
         context: CallContext | None = None,
     ) -> LLMResult[T]:
-        call = _Call(self, prompt_id, self._models[model_tier], context or CallContext())
+        model = self._models[model_tier]
         config = types.GenerateContentConfig(
             system_instruction=system,
             # Gemini 3.5+ ignores temperature; it still matters for older models
@@ -85,119 +100,75 @@ class GeminiProvider:
             if self._thinking_level
             else None,
         )
-        try:
-            return await call.run(user, config, schema)
-        except ValidationError as first_error:
-            repair = (
-                f"{user}\n\nYour previous reply was rejected because it did not match the schema:\n"
-                f"{_describe(first_error)}\nReply again with corrected JSON only."
-            )
+
+        async def send(text: str) -> Reply:
             try:
-                return await call.run(repair, config, schema)
-            except ValidationError as exc:
-                raise LLMOutputError(f"{prompt_id}: {_describe(exc)}") from exc
-
-
-class _Call:
-    """One prompt sent to one model; every attempt is recorded."""
-
-    def __init__(
-        self, provider: GeminiProvider, prompt_id: str, model: str, context: CallContext
-    ) -> None:
-        self._provider = provider
-        self._prompt_id = prompt_id
-        self._version = load_prompt(prompt_id).version
-        self._model = model
-        self._context = context
-
-    async def run[T: BaseModel](
-        self, user: str, config: types.GenerateContentConfig, schema: type[T]
-    ) -> LLMResult[T]:
-        started = time.perf_counter()
-        try:
-            response = await self._provider._client.aio.models.generate_content(
-                model=self._model, contents=user, config=config
+                response = await self._client.aio.models.generate_content(
+                    model=model, contents=text, config=config
+                )
+            except (errors.APIError, httpx2.HTTPError) as exc:
+                raise RequestFailed(_reason(exc)) from None
+            usage = response.usage_metadata or types.GenerateContentResponseUsageMetadata()
+            return Reply(
+                response.text or "",  # None when the reply was blocked
+                usage.prompt_token_count or 0,
+                # Thinking tokens are billed as output
+                (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
             )
-        except errors.APIError as exc:
-            await self._record(started, 0, 0, error=f"{exc.code} {exc.status}")
-            raise LLMError(f"{self._prompt_id}: Gemini returned {exc.code} {exc.status}") from exc
 
-        usage = response.usage_metadata or types.GenerateContentResponseUsageMetadata()
-        tokens_in = usage.prompt_token_count or 0
-        # Thinking tokens are billed as output
-        tokens_out = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
-        try:
-            # text is None when the reply was blocked; "" then fails validation like bad JSON
-            data = schema.model_validate_json(response.text or "")
-        except ValidationError as exc:
-            await self._record(started, tokens_in, tokens_out, error=_describe(exc))
-            raise
-        await self._record(started, tokens_in, tokens_out)
-        return LLMResult(
-            data=data,
-            prompt_id=self._prompt_id,
-            prompt_version=self._version,
-            model=self._model,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
+        return await checked_json(
+            send,
+            prompt_id=prompt_id,
+            model=model,
+            user=user,
+            schema=schema,
+            prices=self._prices,
+            recorder=self._recorder,
+            context=context,
         )
-
-    async def _record(
-        self, started: float, tokens_in: int, tokens_out: int, error: str | None = None
-    ) -> None:
-        await self._provider._recorder.record(
-            CallRecord(
-                prompt_id=self._prompt_id,
-                prompt_version=self._version,
-                model=self._model,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                cost_usd=cost_of(self._provider._prices, self._model, tokens_in, tokens_out),
-                latency_ms=round((time.perf_counter() - started) * 1000),
-                ok=error is None,
-                error=error,
-                context=self._context,
-            )
-        )
-
-
-def _describe(error: ValidationError) -> str:
-    """Field paths and messages only: the rejected values may contain candidate data."""
-    issues = error.errors(include_url=False, include_input=False, include_context=False)
-    return "; ".join(f"{'.'.join(map(str, i['loc'])) or 'reply'}: {i['msg']}" for i in issues)
 
 
 class GeminiEmbeddingProvider:
-    def __init__(self, client: genai.Client, model: str, dim: int) -> None:
+    def __init__(
+        self,
+        client: genai.Client,
+        model: str,
+        dim: int,
+        prices: Mapping[str, ModelPrice],
+        recorder: CallRecorder,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         self._client = client
         self._model = model
         self._dim = dim
+        self._prices = prices
+        self._recorder = recorder
+        self._sleep = sleep
 
     async def embed(self, texts: Sequence[str], task: EmbedTask) -> list[list[float]]:
         vectors: list[list[float]] = []
         for start in range(0, len(texts), EMBED_BATCH_SIZE):
-            vectors += await self._embed_batch(texts[start : start + EMBED_BATCH_SIZE], task)
+            batch = texts[start : start + EMBED_BATCH_SIZE]
+            vectors += self._vectors(await self._send_batch(batch, task), len(batch))
         return vectors
 
     async def verify_dimension(self) -> None:
         """Fail at startup, not halfway through an analysis, if EMBED_DIM is wrong."""
-        await self.embed(["dimension check"], "query")
-
-    async def _embed_batch(self, texts: Sequence[str], task: EmbedTask) -> list[list[float]]:
         try:
-            response = await self._client.aio.models.embed_content(
-                model=self._model,
-                # One Content per text: plain strings would be merged into a single vector
-                contents=[
-                    types.Content(parts=[types.Part(text=_with_task(text, task))]) for text in texts
-                ],
-                config=types.EmbedContentConfig(output_dimensionality=self._dim),
-            )
-        except errors.APIError as exc:
-            raise LLMError(f"embed: Gemini returned {exc.code} {exc.status}") from exc
+            # Not recorded: on a new install the worker starts before llm_calls exists
+            response = await self._request(["dimension check"], "query")
+        except (errors.APIError, httpx2.HTTPError) as exc:
+            if isinstance(exc, errors.APIError) and exc.code == 429:
+                # The worker has other work, and every batch is checked as well
+                logger.warning("EMBED_DIM was not checked: the Gemini quota is used up")
+                return
+            raise self._failed(exc) from None
+        self._vectors(response, 1)
+
+    def _vectors(self, response: types.EmbedContentResponse, count: int) -> list[list[float]]:
         vectors = [embedding.values or [] for embedding in response.embeddings or []]
-        if len(vectors) != len(texts):
-            raise LLMError(f"embed: sent {len(texts)} texts but got {len(vectors)} vectors")
+        if len(vectors) != count:
+            raise LLMError(f"embed: sent {count} texts but got {len(vectors)} vectors")
         for vector in vectors:
             if len(vector) != self._dim:
                 raise LLMConfigError(
@@ -205,6 +176,95 @@ class GeminiEmbeddingProvider:
                     "Fix EMBED_DIM, and migrate code_chunks.embedding to the same size."
                 )
         return vectors
+
+    async def _send_batch(
+        self, texts: Sequence[str], task: EmbedTask
+    ) -> types.EmbedContentResponse:
+        """When the minute's quota is used up, wait as long as Gemini asks and send it again."""
+        waits = 0
+        while True:
+            started = time.perf_counter()
+            try:
+                response = await self._request(texts, task)
+            except (errors.APIError, httpx2.HTTPError) as exc:
+                await self._record(started, 0, _reason(exc))
+                delay = _quota_delay(exc)
+                if delay is None or waits == QUOTA_WAITS[task]:
+                    raise self._failed(exc) from None
+            else:
+                await self._record(started, _tokens(response, texts))
+                return response
+            waits += 1
+            logger.warning("Gemini embedding quota used up, waiting %.0f s", delay)
+            await self._sleep(delay)
+
+    async def _request(self, texts: Sequence[str], task: EmbedTask) -> types.EmbedContentResponse:
+        return await self._client.aio.models.embed_content(
+            model=self._model,
+            # One Content per text: plain strings would be merged into a single vector
+            contents=[
+                types.Content(parts=[types.Part(text=_with_task(text, task))]) for text in texts
+            ],
+            config=types.EmbedContentConfig(output_dimensionality=self._dim),
+        )
+
+    async def _record(self, started: float, tokens: int, error: str | None = None) -> None:
+        await self._recorder.record(
+            CallRecord(
+                prompt_id="embed",
+                prompt_version=1,
+                model=self._model,
+                tokens_in=tokens,
+                tokens_out=0,
+                cost_usd=cost_of(self._prices, self._model, tokens, 0),
+                latency_ms=round((time.perf_counter() - started) * 1000),
+                ok=error is None,
+                error=error,
+            )
+        )
+
+    def _failed(self, exc: Exception) -> RequestFailed:
+        return RequestFailed(f"embed: request to {self._model} failed: {_reason(exc)}")
+
+
+def _tokens(response: types.EmbedContentResponse, texts: Sequence[str]) -> int:
+    if response.usage_metadata and response.usage_metadata.prompt_token_count:
+        return response.usage_metadata.prompt_token_count
+    # Google counts about 4 characters to a token in English, and code has shorter tokens. For a
+    # spending limit, a little too many is the safe side.
+    return sum(map(len, texts)) // 3
+
+
+def _reason(exc: Exception) -> str:
+    """A status or an error type. The SDK's own message quotes the response body, and logs print
+    causes, so errors made from this are raised `from None`."""
+    return f"{exc.code} {exc.status}" if isinstance(exc, errors.APIError) else type(exc).__name__
+
+
+def _quota_delay(exc: Exception) -> float | None:
+    """Seconds until the quota allows another try, or None if `exc` is about something else."""
+    if not isinstance(exc, errors.APIError) or exc.code != 429:
+        return None
+    if any("PerDay" in quota for quota in _find(exc.details, "quotaId")):
+        raise LLMQuotaError(DAILY_QUOTA_USED_UP) from None
+    asked = [
+        float(delay.removesuffix("s"))
+        for delay in _find(exc.details, "retryDelay")
+        if re.fullmatch(r"\d+(\.\d+)?s", delay)
+    ]
+    return min(max(asked, default=QUOTA_WAIT_S) + QUOTA_MARGIN_S, MAX_QUOTA_WAIT_S)
+
+
+def _find(node: object, key: str) -> Iterator[str]:
+    """Every string stored under `key`, at any depth: the shape of error details can change."""
+    if isinstance(node, dict):
+        for name, value in node.items():
+            if name == key and isinstance(value, str):
+                yield value
+            yield from _find(value, key)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _find(item, key)
 
 
 def _with_task(text: str, task: EmbedTask) -> str:

@@ -255,7 +255,7 @@ async def test_analysis_time_and_cost_per_repo(session: AsyncSession) -> None:
     assert abs(cost.value - 0.30) < 1e-9
     assert cost.n == 1
     assert "1 repo left out" in cost.note
-    assert "embeddings are not recorded" in cost.note
+    assert "embeddings are not included" in cost.note
 
 
 async def test_error_rate_counts_failed_attempts(session: AsyncSession) -> None:

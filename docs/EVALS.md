@@ -35,7 +35,7 @@ The eval numbers are the headline of the README. Everything here is reproducible
 - `groundedness.py`, `consistency.py`, `agreement.py` (sklearn `cohen_kappa_score(weights="quadratic")`, scipy `spearmanr`), `injection.py`, `cost_latency.py`.
 - Each writes `evals/reports/<date>-<git-sha>.json` and a Markdown table.
 - `make eval-smoke` (CI, fake LLM + 2 recorded live fixtures): groundedness + evidence validity on 1 repo, fails if below target.
-- `make eval` (manual, live Gemini): everything. Record model IDs and prompt versions in the report.
+- `make eval` (manual, the real models in `.env`): everything. Record model IDs and prompt versions in the report.
 
 ## README reporting
 

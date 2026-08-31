@@ -1,4 +1,4 @@
-"""Structured outputs. Gemini receives these as JSON Schema; Pydantic re-validates the reply."""
+"""Structured outputs. Models are shown these as JSON Schema; Pydantic validates the reply."""
 
 from typing import Literal, Self
 
