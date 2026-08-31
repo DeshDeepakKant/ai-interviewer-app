@@ -6,7 +6,14 @@ import { Stepper, type Step } from '../components/Stepper'
 import { RetryScoring } from './RetryScoring'
 
 /** After the last answer: how the scoring is going, then the way to the report. */
-export function Outcome({ interview }: { interview: InterviewDetail }) {
+export function Outcome({
+  interview,
+  closing,
+}: {
+  interview: InterviewDetail
+  /** The interviewer's last words. */
+  closing: string | null
+}) {
   const { status } = interview
   const ready = status === 'done'
   if (status === 'failed') {
@@ -52,6 +59,7 @@ export function Outcome({ interview }: { interview: InterviewDetail }) {
       <p role="status" className="sr-only">
         {ready ? 'Your report is ready.' : 'Your answers are being scored.'}
       </p>
+      {closing && <p className="mb-5 max-w-prose text-lg leading-snug font-[550]">{closing}</p>}
       <Stepper label="From your answers to the report" steps={steps} />
     </section>
   )

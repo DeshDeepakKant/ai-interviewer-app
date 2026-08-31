@@ -5,38 +5,47 @@ import { Chip } from '../components/Chip'
 import { CodeRefList } from '../components/CodeRef'
 import { Working } from '../components/Feedback'
 import { EXPLAIN, SKIP } from './quickAnswers'
-import { ReadAloud } from './ReadAloud'
+import { Interviewer } from './Interviewer'
 import type { Exchange } from './state'
+import type { Voice } from './useVoice'
 
 /** After this many seconds the wait is counted, so that it does not look stuck. */
 const COUNT_FROM_S = 5
 const SLOW_REPLY_S = 30
 
-/** The question to answer, or what is happening until it is here. */
+/** What the interviewer says: the question to answer, or what is happening until it is here. */
 export function QuestionPanel({
   current,
+  remark,
   lastAnswer,
   answeredCount,
   repo,
   voice,
-  onReadingChange,
   onResend,
 }: {
   current: Exchange | null
+  /** What the interviewer is saying while the next question is on its way. */
+  remark: string | null
   /** What was sent last, to say what is being waited for. */
   lastAnswer: string | null
   answeredCount: number
   repo: Pick<Repo, 'url' | 'commit_sha'> | null
-  voice: boolean
-  onReadingChange: (reading: boolean) => void
+  voice: Voice
   /** Missing while there is nothing that could be sent again. */
   onResend?: () => void
 }) {
   return (
     <section aria-label="Current question" className="sheet arrives p-(--pad)">
+      <Interviewer
+        voice={voice}
+        waiting={current !== null}
+        onReadAgain={() => {
+          if (current) voice.read(current.question)
+        }}
+      />
       {current && (
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
-          {current.followup && <Chip>Follow-up</Chip>}
+          {current.followup && !current.repeated && <Chip>Follow-up</Chip>}
           {current.topic && (
             <p className="min-w-0 font-[550] text-ink">
               <BreakAfterSlashes text={current.topic} />
@@ -47,18 +56,22 @@ export function QuestionPanel({
       )}
       {/* Always mounted, so that each change inside it is announced */}
       <div role="status">
+        {(current?.remark ?? remark) && (
+          <p className="mb-3 max-w-[42em] text-[1.0625rem] leading-relaxed">
+            {current?.remark ?? remark}
+          </p>
+        )}
         {current ? (
           <p className="max-w-[38em] text-xl leading-snug font-[600] sm:text-[1.375rem]">
             {current.question}
           </p>
         ) : (
-          <Waiting key={answeredCount} lastAnswer={lastAnswer} />
+          <Waiting key={answeredCount} lastAnswer={lastAnswer} movingOn={remark !== null} />
         )}
       </div>
       {current ? (
         <div className="mt-5 space-y-4" key={current.turnId}>
           <CodeRefList label="Code this question is about" values={current.citations} repo={repo} />
-          {voice && <ReadAloud text={current.question} onPlayingChange={onReadingChange} />}
         </div>
       ) : (
         <SlowReply key={answeredCount} onResend={onResend} />
@@ -67,7 +80,14 @@ export function QuestionPanel({
   )
 }
 
-function Waiting({ lastAnswer }: { lastAnswer: string | null }) {
+function Waiting({
+  lastAnswer,
+  movingOn,
+}: {
+  lastAnswer: string | null
+  /** The interviewer has said so already. */
+  movingOn: boolean
+}) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => setSeconds((value) => value + 1), 1000)
@@ -75,7 +95,7 @@ function Waiting({ lastAnswer }: { lastAnswer: string | null }) {
   }, [])
   return (
     <Working className="text-lg">
-      {waitingFor(lastAnswer)}
+      {waitingFor(lastAnswer, movingOn)}
       {/* Shown, not read out every second */}
       {seconds >= COUNT_FROM_S && (
         <span aria-hidden="true" className="tabular-nums">
@@ -86,11 +106,11 @@ function Waiting({ lastAnswer }: { lastAnswer: string | null }) {
   )
 }
 
-function waitingFor(lastAnswer: string | null): string {
+function waitingFor(lastAnswer: string | null, movingOn: boolean): string {
   if (lastAnswer === null) return 'Preparing the first question'
+  if (movingOn || lastAnswer === SKIP || lastAnswer === '') return 'Preparing the next question'
   if (lastAnswer === EXPLAIN) return 'Putting the question in simpler words'
-  if (lastAnswer === SKIP) return 'Preparing the next question'
-  return 'Reading your answer'
+  return 'Thinking about what you said'
 }
 
 /** Appears only when a reply takes unusually long, with a way out if it got lost. */

@@ -82,7 +82,7 @@ describe('interview page', () => {
         stt_confidence: null,
       },
     ])
-    expect(question()).toHaveTextContent('Reading your answer')
+    expect(question()).toHaveTextContent('Thinking about what you said')
     expect(answerBox()).toHaveValue('')
 
     FakeSocket.latest.receive(aQuestion({ turn_id: 'turn-3', text: 'What if Redis is down?' }))
@@ -178,7 +178,7 @@ describe('interview page', () => {
     await user.click(sendButton())
     expect(question()).not.toHaveTextContent(/\d s/)
     await act(() => vi.advanceTimersByTimeAsync(7000))
-    expect(question()).toHaveTextContent(/Reading your answer, [67] s/)
+    expect(question()).toHaveTextContent(/Thinking about what you said, [67] s/)
   })
 
   it('keeps typed text and the question through a lost connection', async () => {
@@ -291,7 +291,7 @@ describe('interview page', () => {
   it('follows the server when it ends the interview, and ignores the URL it sends', async () => {
     const { server } = await join()
     server.stored = { ...server.stored, status: 'done' }
-    FakeSocket.latest.receive({ type: 'ended', report_url: 'https://evil.example/' })
+    FakeSocket.latest.receive({ type: 'ended', report_url: 'https://evil.example/', remark: null })
     await act(() => vi.advanceTimersByTimeAsync(2500))
     expect(screen.getByRole('link', { name: 'Open report' })).toHaveAttribute(
       'href',

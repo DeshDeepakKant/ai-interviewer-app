@@ -21,9 +21,10 @@ visit can take a minute or two. How it is hosted:
 3. **Interview.** A LangGraph state machine picks topics from the resume claims and the code the
    candidate wrote, asks questions that must cite `file:line` ranges that exist, judges each answer
    and follows up, goes deeper or moves on. Each question is for one of the five rubric areas, so
-   the areas are covered in turn. "Explain the question" and "skip" are understood as requests, not
-   judged as answers. Typed or spoken (speech-to-text). A practice mode shows feedback after each
-   answer.
+   the areas are covered in turn. It is a conversation: the interviewer reads each question aloud,
+   answers doubts about it without giving the answer away, and moves on when a question takes too
+   long. A doubt or a "skip" is never judged as an answer. Typed or spoken (speech-to-text). A
+   practice mode shows feedback after each answer.
 4. **Report.** Each rubric dimension gets a 1–4 score with a quote from the candidate's own answer
    and a code reference, both checked to exist, or the reason why it could not be scored. Then an
    overall score, strengths, what to improve, and every question with its answer and what the
@@ -103,7 +104,7 @@ Deploying: one image serves the API and the web client, see [docs/DEPLOY.md](doc
 |---|---|---|
 | The services in `LLM_PROVIDER` and `LLM_BACKUPS`: Google, Groq, OpenRouter or DeepSeek | Resume text, code from the repo without its secrets, the questions and answers | Reading a resume, analysing a repo, interviewing, scoring |
 | Google (Gemini embeddings) | Code from the repo without its secrets, resume claims | Analysing a repo, matching claims |
-| Gnani.ai, only with `VOICE_PROVIDER=gyani` | Recorded answers and the text of the questions | When a candidate speaks an answer or has a question read aloud |
+| Gnani.ai, only with `VOICE_PROVIDER=gyani` | Recorded answers, and the text of what the interviewer says | When a candidate speaks, and at every question unless they switch the voice off |
 
 The sign-up form names these services, and DeepSeek's
 [terms](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) make

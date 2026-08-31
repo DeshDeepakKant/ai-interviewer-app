@@ -11,7 +11,9 @@ import { MAX_ANSWER_LENGTH } from '../api/ws'
 import { Button } from '../components/Button'
 import { ConfirmAction } from '../components/ConfirmAction'
 import { MicStatus } from './MicControls'
+import { Pace } from './Pace'
 import { EXPLAIN, SKIP } from './quickAnswers'
+import { requestIn } from './requests'
 import type { Submission } from './useInterview'
 import { useHandsFree } from './useHandsFree'
 
@@ -29,16 +31,25 @@ export interface AnswerInputProps {
   turnId: string | null
   /** Offer to speak the answer as well as type it. */
   voice?: boolean
-  /** The question is being read out: the microphone must not take it for an answer. */
+  /** The interviewer is speaking: the microphone must not take that for an answer. */
   muted?: boolean
+  /** Seconds meant for this question. Null while nobody watches the time. */
+  timeS?: number | null
+  /** Says something in the interviewer's voice. */
+  say?: (text: string) => void
+  /** Reads the question once more. */
+  onRepeat?: () => void
   /** Shown in the corner of this panel. */
   camera?: ReactNode
 }
 
-/** How long a finished spoken answer waits to be sent, so that it can still be stopped. */
-const AUTO_SEND_S = 8
-/** Anything shorter is more likely a remark, such as "yes, I can answer that", than an answer. */
-const MIN_AUTO_SEND_WORDS = 8
+/** How long spoken words wait to be sent, so that they can still be stopped or added to. */
+const SEND_AFTER_S = 3
+/** For a doubt, or a wish to move on: nobody waits long before they answer that. */
+const SEND_REQUEST_AFTER_S = 1
+/** Few words are more often the start of an answer than all of it. */
+const SEND_SHORT_AFTER_S = 8
+const SHORT_WORDS = 8
 
 export function AnswerInput({
   onSubmit,
@@ -49,54 +60,86 @@ export function AnswerInput({
   turnId,
   voice = false,
   muted = false,
+  timeS = null,
+  say = () => undefined,
+  onRepeat,
   camera,
 }: AnswerInputProps) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
   // There are spoken words in the box, and how sure the speech service was of them
   const [spoken, setSpoken] = useState<{ confidence: number | null } | null>(null)
-  // The question whose answer sounded finished
-  const [doneFor, setDoneFor] = useState<string | null>(null)
+  // The question whose answer sounded finished, and whether they asked to move on
+  const [done, setDone] = useState<{ turnId: string | null; movingOn: boolean } | null>(null)
+  // A doubt goes to the interviewer by itself. It is not a part of the answer.
+  const [doubt, setDoubt] = useState<Heard | null>(null)
+  const join = (heard: Heard) => {
+    onDraftAppend(heard.text)
+    setSpoken((previous) => ({
+      confidence: previous ? lowest(previous.confidence, heard.confidence) : heard.confidence,
+    }))
+  }
   const mic = useHandsFree({
     enabled: voice,
     turnId,
     listening: blocked === null && !muted,
-    onHeard: (heard, confidence) => {
-      onDraftAppend(heard)
-      setSpoken((previous) => ({
-        confidence: previous ? lowest(previous.confidence, confidence) : confidence,
-      }))
+    onHeard: (text, confidence) => {
+      const request = requestIn(text)
+      if (request === 'repeat' && onRepeat && !doubt) return onRepeat()
+      const heard = doubt ? both(doubt, { text, confidence }) : { text, confidence }
+      if (request === 'ask' || request === 'repeat') return setDoubt(heard)
+      // They went on: what sounded like a doubt was the start of this
+      setDoubt(null)
+      join(heard)
+      if (request === 'move_on') setDone({ turnId, movingOn: true })
     },
-    onDone: () => setDoneFor(turnId),
+    onDone: () => setDone((now) => now ?? { turnId, movingOn: false }),
   })
   const text = draft.trim()
   const remaining = MAX_ANSWER_LENGTH - draft.length
   const busy = mic.busy || mic.phase === 'speaking'
   const canSend = text !== '' && blocked === null && !busy && remaining >= 0
-  const finished = turnId !== null && doneFor === turnId && spoken !== null && canSend
-  const longEnough = text.split(/\s+/).length >= MIN_AUTO_SEND_WORDS
+  const finished =
+    turnId !== null && done?.turnId === turnId && spoken !== null && canSend && !doubt
+  const wait = done?.movingOn
+    ? SEND_REQUEST_AFTER_S
+    : text.split(/\s+/).length < SHORT_WORDS
+      ? SEND_SHORT_AFTER_S
+      : SEND_AFTER_S
 
   // The Begin button, which had the focus, is gone by now
   useEffect(() => box.current?.focus(), [])
 
   // Speaking again means the answer was not finished after all
-  if (mic.phase === 'speaking' && doneFor !== null) setDoneFor(null)
+  if (mic.phase === 'speaking' && done !== null) setDone(null)
 
-  const send = () => {
-    if (!canSend) return
-    onSubmit({ text, spoken: spoken !== null, stt_confidence: spoken?.confidence ?? null })
+  const submit = (more: { out_of_time?: boolean } = {}) => {
+    onSubmit({ text, spoken: spoken !== null, stt_confidence: spoken?.confidence ?? null, ...more })
     setSpoken(null)
-    setDoneFor(null)
+    setDone(null)
+    setDoubt(null)
   }
-  const sendingIn = useCountdown(finished && longEnough ? AUTO_SEND_S : null, send)
+  const send = () => {
+    if (canSend) submit()
+  }
+  const ask = () => {
+    if (!doubt) return
+    onSubmit({ text: doubt.text, spoken: true, stt_confidence: doubt.confidence, keepDraft: true })
+    setDoubt(null)
+    setDone(null)
+  }
+  const sendingIn = useCountdown(finished ? wait : null, send)
+  useCountdown(doubt && blocked === null && !busy ? SEND_REQUEST_AFTER_S : null, ask)
   const explain = () => {
     onSubmit({ text: EXPLAIN, spoken: false, stt_confidence: null, keepDraft: true })
-    setDoneFor(null)
+    setDone(null)
+    setDoubt(null)
   }
   const skip = () => {
     onSubmit({ text: SKIP, spoken: false, stt_confidence: null })
     setSpoken(null)
-    setDoneFor(null)
+    setDone(null)
+    setDoubt(null)
     box.current?.focus()
   }
   const onFormSubmit = (event: FormEvent) => {
@@ -138,7 +181,7 @@ export function AnswerInput({
         onChange={(event) => {
           onDraftChange(event.target.value)
           // Whoever is typing is not finished
-          setDoneFor(null)
+          setDone(null)
           // An emptied box holds nothing that was spoken
           if (!event.target.value.trim()) setSpoken(null)
         }}
@@ -159,7 +202,7 @@ export function AnswerInput({
             detail="What you have written or said for it is deleted."
             confirm="Skip it"
             cancel="Keep answering"
-            onOpen={() => setDoneFor(null)}
+            onOpen={() => setDone(null)}
             onConfirm={() => {
               skip()
               return Promise.resolve()
@@ -171,18 +214,40 @@ export function AnswerInput({
           </Button>
         )}
       </div>
+      {timeS !== null && turnId !== null && (
+        <Pace
+          key={turnId}
+          seconds={timeS}
+          paused={blocked !== null || muted || mic.busy || doubt !== null}
+          speaking={mic.phase === 'speaking'}
+          empty={text === ''}
+          activity={draft}
+          say={say}
+          onOver={() => submit({ out_of_time: true })}
+        />
+      )}
       {/* Under the buttons, so that they stay where they are when this changes */}
-      <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 ${finished ? 'mt-3' : ''}`}>
+      <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 ${finished || doubt ? 'mt-3' : ''}`}>
         {/* Always mounted, so that each change inside it is announced */}
         <p role="status" className="font-[600]">
-          {finished &&
-            (longEnough ? 'Sounds like you have finished.' : 'Press Send when you are done.')}
+          {doubt ? `Asking: “${doubt.text}”` : finished && 'Sounds like you have finished.'}
         </p>
+        {doubt && (
+          <Button
+            size="sm"
+            onClick={() => {
+              join(doubt)
+              setDoubt(null)
+            }}
+          >
+            It is part of my answer
+          </Button>
+        )}
         {sendingIn !== null && (
           <>
             {/* Shown, not read out every second */}
             <p className="text-muted tabular-nums">Sending in {sendingIn} s. Speak to add more.</p>
-            <Button size="sm" onClick={() => setDoneFor(null)}>
+            <Button size="sm" onClick={() => setDone(null)}>
               Keep editing
             </Button>
           </>
@@ -190,7 +255,9 @@ export function AnswerInput({
       </div>
       <p id={`${id}-hint`} className="mt-3 text-sm text-muted">
         {blocked ??
-          (busy ? 'You can send once your words are in the box.' : 'Ctrl or ⌘ + Enter also sends.')}
+          (busy
+            ? 'You can send once your words are in the box.'
+            : 'You can ask about the question here too. Ctrl or ⌘ + Enter also sends.')}
         {remaining < 0
           ? ` ${-remaining} characters over the limit. Shorten it to send.`
           : remaining <= 500 && ` ${remaining} characters left.`}
@@ -218,6 +285,16 @@ function useCountdown(seconds: number | null, onZero: () => void): number | null
   }, [left])
   return seconds === null ? null : left
 }
+
+interface Heard {
+  text: string
+  confidence: number | null
+}
+
+const both = (a: Heard, b: Heard): Heard => ({
+  text: `${a.text} ${b.text}`,
+  confidence: lowest(a.confidence, b.confidence),
+})
 
 /** The lower of two confidences, where null means the service did not say. */
 function lowest(a: number | null, b: number | null): number | null {

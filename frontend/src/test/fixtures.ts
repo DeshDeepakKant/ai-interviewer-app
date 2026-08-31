@@ -92,6 +92,7 @@ export const aTurn = (overrides: Partial<Turn> = {}): Turn => ({
   citations: [{ path: 'worker/retry.py', start_line: 10, end_line: 24 }],
   spoken: false,
   stt_confidence: null,
+  remark: null,
   ...overrides,
 })
 
@@ -104,6 +105,8 @@ export const aQuestion = (overrides: Partial<QuestionMessage> = {}): QuestionMes
   difficulty: 'L2',
   focus: 'design_reasoning',
   followup: false,
+  remark: null,
+  time_s: 180,
   ...overrides,
 })
 
@@ -139,6 +142,7 @@ export const aQuestionReview = (overrides: Partial<QuestionReview> = {}): Questi
   covered_points: ['Retries are for transient failures'],
   missing_points: ['Retries need a limit'],
   comment: 'Explained why, not when it gives up.',
+  remark: null,
   ...overrides,
 })
 

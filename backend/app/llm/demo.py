@@ -115,9 +115,13 @@ def followup_decide(user: str) -> dict[str, Any]:
     points = re.findall(r"^- (.+)$", user.partition("Expected points:")[2], re.MULTILINE)
     action = "followup" if length < 12 else "harder" if length > 40 else "next_topic"
     question = "Could you give a concrete example?" if action == "followup" else None
+    reply = "Thank you, I have noted that."
     if length < 12 and _UNCLEAR.search(answer):
         action, question = "clarify", f"In other words: {blocks(user, 'question')[0][1]}"
+    elif length < 12 and answer.rstrip().endswith("?"):
+        action, question = "clarify", None
     return {
+        "reply": reply,
         "depth": 1 if length < 12 else 3 if length > 40 else 2,
         "specificity": "vague" if length < 12 else "specific" if length > 40 else "partial",
         "claim_supported": "unclear",
@@ -127,6 +131,12 @@ def followup_decide(user: str) -> dict[str, Any]:
         "followup_question": question,
         "reason": "Demo mode judges only the length of the answer.",
     }
+
+
+def doubt_reply(user: str) -> dict[str, Any]:
+    if _UNCLEAR.search(blocks(user, "answer")[0][1]):
+        return {"reply": "Of course, let me put it differently."}
+    return {"reply": "Demo mode cannot answer that. Say what you remember about this code."}
 
 
 _QUESTION_HEAD = re.compile(r"Question \(L\d, (?:asked for (\w+), )?about ([^\n]+?:\d+-\d+)")
@@ -182,5 +192,6 @@ DEMO_REPLIES: dict[str, Callable[[str], Any]] = {
     "repo_summarize": repo_summarize,
     "question_gen": question_gen,
     "followup_decide": followup_decide,
+    "doubt_reply": doubt_reply,
     "rubric_score": rubric_score,
 }

@@ -71,8 +71,8 @@ def test_voice_needs_an_account_and_is_limited(client: TestClient, sign_in: Sign
     url, body = "/api/v1/voice/synthesize", {"text": "Hi"}
     assert client.post(url, json=body).status_code == 401
     headers = sign_in()
-    codes = [client.post(url, json=body, headers=headers).status_code for _ in range(21)]
-    assert codes == [200] * 20 + [429]
+    codes = [client.post(url, json=body, headers=headers).status_code for _ in range(61)]
+    assert codes == [200] * 60 + [429]
 
 
 @pytest.fixture

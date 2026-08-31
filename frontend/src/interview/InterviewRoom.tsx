@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { configQuery, interviewQuery, isOver, projectsQuery } from '../api/queries'
 import type { InterviewDetail } from '../api/types'
 import { Button } from '../components/Button'
@@ -16,25 +16,34 @@ import { QuestionPanel } from './QuestionPanel'
 import { RoomBar } from './RoomBar'
 import { withNumbers, type Exchange, type InterviewState } from './state'
 import { Feedback, Transcript } from './Transcript'
-import { useInterview } from './useInterview'
+import { requestIn } from './requests'
+import { useInterview, type Submission } from './useInterview'
+import { useVoice, type Voice } from './useVoice'
 
 const POLL_MS = 2000
 
 export function InterviewRoom({ interview: initial }: { interview: InterviewDetail }) {
   const { state, current, submit, resendLast, end, setDraft, appendToDraft, retryNow } =
     useInterview(initial.id)
-  const voice = useQuery(configQuery).data?.voice_enabled ?? false
+  const config = useQuery(configQuery).data
+  // Until it is known, the server is asked: it says no if there is no voice
+  const voice = useVoice(config?.voice_enabled ?? true)
   const secondsLeft = useSecondsLeft(state.ended ? null : state.clock)
   const timeUp = secondsLeft === 0
   const interview = useInterviewUntilDone(initial, state.ended || timeUp)
   const repo = useOnlyRepo(interview)
-  const [reading, setReading] = useState(false)
 
   const ended = state.ended || isOver(interview.status)
   const over = ended || state.connection === 'refused'
   const exchanges = withNumbers(state.exchanges)
   const answered = exchanges.filter(({ answer }) => answer !== null)
   const lastAnswered = answered.at(-1)
+
+  useSpokenWords(state, current, voice)
+  const answer = (submission: Submission) => {
+    voice.stop() // they have heard enough
+    submit(submission)
+  }
 
   // The interview is over, or left: give the screen back
   useEffect(() => {
@@ -51,12 +60,15 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
         questionNumber={exchanges.at(-1)?.number}
         topics={state.topics}
         secondsLeft={secondsLeft}
-        onEnd={end}
+        onEnd={() => {
+          voice.stop()
+          return end()
+        }}
       />
       {over ? (
         <div className="mx-auto max-w-[56rem] space-y-5 px-4 py-6 sm:px-8 lg:py-8">
           {ended ? (
-            <Outcome interview={interview} />
+            <Outcome interview={interview} closing={state.remark} />
           ) : (
             <ErrorText error={state.error} />
           )}
@@ -78,8 +90,8 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
               lastAnswer={lastAnswered?.answer ?? null}
               answeredCount={answered.length}
               repo={repo}
+              remark={state.remark}
               voice={voice}
-              onReadingChange={setReading}
               onResend={lastAnswered && state.connection === 'open' ? resendLast : undefined}
             />
           </div>
@@ -92,14 +104,19 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
               </div>
             )}
             <AnswerInput
-              onSubmit={submit}
+              onSubmit={answer}
               draft={state.draft}
               onDraftChange={setDraft}
               onDraftAppend={appendToDraft}
               blocked={whyBlocked(state, current)}
               turnId={current?.turnId ?? null}
-              voice={voice}
-              muted={reading}
+              voice={config?.voice_enabled ?? false}
+              muted={voice.busy}
+              timeS={timeUp ? null : (current?.timeS ?? null)}
+              say={voice.say}
+              onRepeat={() => {
+                if (current) voice.read(current.question)
+              }}
               camera={<CameraPanel />}
             />
           </div>
@@ -137,6 +154,36 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
       )}
     </>
   )
+}
+
+/** Says aloud whatever the interviewer has to say, once. */
+function useSpokenWords(
+  { remark, exchanges }: InterviewState,
+  current: Exchange | null,
+  { say }: Voice,
+) {
+  const before = exchanges.at(-2)?.answer ?? ''
+  const saidAhead = useRef<string | null>(null)
+  const saidTurns = useRef(new Set<string>())
+  useEffect(() => {
+    if (!remark) return
+    saidAhead.current = remark
+    say(remark)
+  }, [remark, say])
+  useEffect(() => {
+    // A question can come back, for example when an answer could not be sent
+    if (!current || saidTurns.current.has(current.turnId)) return
+    saidTurns.current.add(current.turnId)
+    const words: string[] = []
+    if (current.live && current.remark && current.remark !== saidAhead.current) {
+      words.push(current.remark)
+    }
+    // After a doubt about it, nobody wants to hear the same question again, unless they said so
+    const heard = current.live && current.repeated && requestIn(before) !== 'repeat'
+    if (!heard || words.length === 0) words.push(current.question)
+    saidAhead.current = null
+    say(...words)
+  }, [current, before, say])
 }
 
 function whyBlocked(state: InterviewState, current: Exchange | null): string | null {

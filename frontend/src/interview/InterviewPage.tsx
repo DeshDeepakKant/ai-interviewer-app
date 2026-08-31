@@ -69,6 +69,10 @@ function Ready({ interview, onBegin }: { interview: InterviewDetail; onBegin: ()
           <li>Have your code open. You may look things up at any time.</li>
           <li>“I don’t know” is a fair answer. What you would check next is a better one.</li>
           <li>
+            The interviewer reads every question to you. Ask back when something is unclear, or ask
+            to go on to the next one.
+          </li>
+          <li>
             {voice
               ? 'Your screen fills, and the camera and microphone turn on. Allow them if your browser asks, or type instead.'
               : 'Your screen fills, and the camera turns on. Allow it if your browser asks, or carry on without it.'}

@@ -112,7 +112,7 @@ def _review(
 ) -> QuestionReviewOut:
     judged = (reply.followup_json if reply else None) or {}
     outcome = _outcome(reply)
-    # Points say nothing about a request for simpler words: the same question comes next
+    # Points say nothing about a doubt: the same question comes next
     points = {} if outcome == "clarified" else judged
     return QuestionReviewOut.model_validate(
         {
@@ -122,6 +122,7 @@ def _review(
             "topic": question.topic,
             "difficulty": question.difficulty,
             "focus": question.focus,
+            "remark": question.remark,
             "question": question.text,
             "citations": question.citations,
             "answer_turn_id": reply.id if reply else None,

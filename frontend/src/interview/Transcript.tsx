@@ -4,8 +4,8 @@ import type { Exchange, Numbered } from './state'
 
 type LinkedRepo = Pick<Repo, 'url' | 'commit_sha'> | null
 
-export const questionLabel = ({ number, followup }: Numbered) =>
-  followup ? `Follow-up to question ${number}` : `Question ${number}`
+export const questionLabel = ({ number, followup, repeated }: Numbered) =>
+  repeated ? `Question ${number} again` : followup ? `Follow-up to question ${number}` : `Question ${number}`
 
 export function Transcript({ exchanges, repo }: { exchanges: Numbered[]; repo: LinkedRepo }) {
   return (
@@ -14,13 +14,20 @@ export function Transcript({ exchanges, repo }: { exchanges: Numbered[]; repo: L
         <li key={exchange.turnId} className="space-y-3 py-6 first:pt-0 last:pb-0">
           <div>
             <p className="text-sm text-muted">{questionLabel(exchange)}</p>
-            <p className="mt-0.5 max-w-prose leading-snug font-[600]">{exchange.question}</p>
+            {exchange.remark && <p className="mt-0.5 max-w-prose">{exchange.remark}</p>}
+            {!exchange.repeated && (
+              <p className="mt-0.5 max-w-prose leading-snug font-[600]">{exchange.question}</p>
+            )}
           </div>
-          <CodeRefList label="Code cited" values={exchange.citations} repo={repo} />
+          {!exchange.repeated && (
+            <CodeRefList label="Code cited" values={exchange.citations} repo={repo} />
+          )}
           {exchange.answer !== null && (
             <div className="answer">
-              <p className="text-sm font-[550] text-pen">Your answer</p>
-              <p className="whitespace-pre-wrap">{exchange.answer}</p>
+              <p className="text-sm font-[550] text-pen">You</p>
+              <p className="whitespace-pre-wrap">
+                {exchange.answer || 'No answer before the time for this question ran out.'}
+              </p>
             </div>
           )}
           {exchange.feedback && <Feedback feedback={exchange.feedback} />}

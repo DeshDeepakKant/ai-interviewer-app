@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 # A candidate waits for these in the middle of the interview, and for this one after it. The others
 # run in a job, where a slow answer is better than a weaker one.
-INTERACTIVE_PROMPTS = frozenset({"question_gen", "followup_decide"})
+INTERACTIVE_PROMPTS = frozenset({"question_gen", "followup_decide", "doubt_reply"})
 SCORING_PROMPT = "rubric_score"
 
 # A service that was too slow once usually stays slow for a while. Waiting for it again on every

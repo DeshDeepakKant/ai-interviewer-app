@@ -10,7 +10,7 @@ import { dimensionTitle } from './rubric'
 
 const NO_ANSWER = {
   skipped: 'Skipped',
-  clarified: 'Asked for simpler words',
+  clarified: 'Asked back',
   unanswered: 'Not answered',
 }
 
@@ -29,6 +29,7 @@ export function QuestionList({ report, hash }: { report: Report; hash: string })
   const entry = (question: QuestionReview, title: string, area: QuestionReview['focus']) => (
     <Entry
       question={question}
+      reply={questions[questions.indexOf(question) + 1]?.remark ?? null}
       title={title}
       area={area}
       scores={scores}
@@ -57,7 +58,12 @@ export function QuestionList({ report, hash }: { report: Report; hash: string })
               <ol className="mr-[calc(var(--pad)-1rem)] mb-3 ml-(--pad) border-l-2 border-rule">
                 {followups.map((question, index) => {
                   const before = followups[index - 1] ?? main
-                  const title = before.outcome === 'clarified' ? 'In simpler words' : 'Follow-up'
+                  const title =
+                    before.outcome !== 'clarified'
+                      ? 'Follow-up'
+                      : question.question === before.question
+                        ? 'The same question again'
+                        : 'In simpler words'
                   // Mostly it is about the same area as the question it follows
                   const area = question.focus === main.focus ? null : question.focus
                   return (
@@ -77,6 +83,8 @@ export function QuestionList({ report, hash }: { report: Report; hash: string })
 
 interface EntryProps {
   question: QuestionReview
+  /** What the interviewer said next. Shown where the candidate asked something. */
+  reply: string | null
   title: string
   area: QuestionReview['focus']
   scores: Score[]
@@ -84,7 +92,7 @@ interface EntryProps {
   found: boolean
 }
 
-function Entry({ question, title, area, scores, open, found }: EntryProps) {
+function Entry({ question, reply, title, area, scores, open, found }: EntryProps) {
   const { outcome, level } = question
   const heading = (
     <h3 className="flex flex-wrap items-baseline gap-x-3">
@@ -106,6 +114,23 @@ function Entry({ question, title, area, scores, open, found }: EntryProps) {
         <p className="max-w-prose text-sm text-muted">
           <TextWithCode text={question.question} />
         </p>
+        {outcome === 'clarified' && question.answer && (
+          <dl className="mt-2 grid max-w-prose grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+            <dt className="font-[600] text-pen">Candidate</dt>
+            <dd>{question.answer}</dd>
+            {reply && (
+              <>
+                <dt className="font-[600]">Interviewer</dt>
+                <dd>
+                  <TextWithCode text={reply} />
+                </dd>
+              </>
+            )}
+          </dl>
+        )}
+        {question.answer === '' && question.comment && (
+          <p className="mt-1 text-sm text-muted">{question.comment}</p>
+        )}
       </div>
     )
   }

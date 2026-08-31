@@ -6,7 +6,7 @@ export const TICK_MS = 100
 /** This much silence after speaking is a pause: what was said so far can be written down. */
 export const PAUSE_MS = 1500
 /** This much silence after speaking means the answer may be finished. */
-export const DONE_MS = 5000
+export const DONE_MS = 3500
 const START_MS = 200
 /** Anything quieter than this is never speech. */
 export const MIN_LEVEL = 0.015

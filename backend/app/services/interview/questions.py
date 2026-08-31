@@ -1,12 +1,14 @@
 """Question generation, and the check that keeps every question grounded in real code."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.db.models import CodeChunk
 from app.llm.prompting import load_prompt, untrusted
@@ -18,6 +20,7 @@ from app.services.retrieval import search_chunks
 
 MAX_ATTEMPTS = 3  # the first try and two regenerations
 MAX_CHUNKS = 4
+MAX_CITED_CHARS = 2000  # of code shown to whoever judges the answer
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,33 @@ async def relevant_chunks(
         hits.sort(key=lambda hit: role_of(hit.chunk.path) != "logic")
         chunks += [hit.chunk for hit in hits if hit.chunk.id not in seen]
     return chunks[:MAX_CHUNKS]
+
+
+async def cited_code(
+    session: AsyncSession, repo_id: UUID, citations: Sequence[Mapping[str, Any]]
+) -> str:
+    """The lines a question is about, so that a doubt about them can be answered."""
+    blocks, left = [], MAX_CITED_CHARS
+    for cited in citations:
+        path, start, end = cited["path"], cited["start_line"], cited["end_line"]
+        chunk = await session.scalar(
+            select(CodeChunk)
+            .where(
+                CodeChunk.repo_id == repo_id,
+                CodeChunk.path == path,
+                CodeChunk.start_line <= start,
+                CodeChunk.end_line >= end,
+            )
+            .options(defer(CodeChunk.embedding))
+            .limit(1)
+        )
+        if chunk is None or left <= 0:
+            continue
+        lines = chunk.content.split("\n")[start - chunk.start_line : end - chunk.start_line + 1]
+        text = number_lines("\n".join(lines), start)[:left]
+        left -= len(text)
+        blocks.append(untrusted("code", text, path=path, lines=f"{start}-{end}"))
+    return "\n\n".join(blocks)
 
 
 def citation_problems(citations: Sequence[Citation], chunks: Sequence[CodeChunk]) -> list[str]:

@@ -245,19 +245,35 @@ describe('question by question', () => {
     expect(second?.querySelector('details')).toBeNull()
   })
 
-  it('says when a question was put in simpler words', async () => {
+  it.each([
+    ['Why does it try again?', 'In simpler words'],
+    [aQuestionReview().question, 'The same question again'],
+  ])('shows what the candidate asked back, and the reply (%s)', async (next, title) => {
     open(
       aReport({
         questions: [
-          aQuestionReview({ turn_id: 'turn-0', outcome: 'clarified', level: null }),
-          aQuestionReview({ followup: true }),
+          aQuestionReview({
+            turn_id: 'turn-0',
+            answer_turn_id: 'turn-0b',
+            answer: 'Which worker?',
+            outcome: 'clarified',
+            level: null,
+          }),
+          aQuestionReview({ followup: true, question: next, remark: 'The one for e-mails.' }),
         ],
       }),
     )
     const questions = await panel('Question by question')
-    expect(questions).toHaveTextContent('Asked for simpler words')
-    expect(within(questions).getByRole('heading', { name: /In simpler words/ })).toBeInTheDocument()
+    expect(questions).toHaveTextContent('Asked back')
+    expect(questions).toHaveTextContent('CandidateWhich worker?InterviewerThe one for e-mails.')
+    expect(within(questions).getByRole('heading', { name: title })).toBeInTheDocument()
     expect(questions).not.toHaveTextContent('Follow-up')
+  })
+
+  it('says when the time for a question ran out', async () => {
+    const comment = 'The time for this question ran out.'
+    open(aReport({ questions: [aQuestionReview({ answer: '', outcome: 'skipped', level: null, comment })] }))
+    expect(await panel('Question by question')).toHaveTextContent(comment)
   })
 
   it('lands on the answer a link in the address points to', async () => {

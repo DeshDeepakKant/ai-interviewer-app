@@ -50,7 +50,7 @@ services:
       - key: LLM_BACKUPS  # asked in this order when Gemini cannot answer
         value: '{"groq": {"fast": "openai/gpt-oss-20b", "strong": "openai/gpt-oss-120b"}}'
       - key: LLM_INTERACTIVE_TIMEOUT_S  # how long a candidate waits for Gemini before Groq is asked
-        value: "8"
+        value: "5"
       - key: GROQ_API_KEY
         sync: false
       - key: DEEPSEEK_API_KEY  # only for LLM_PROVIDER=deepseek, with its models below

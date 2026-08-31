@@ -6,11 +6,11 @@ from typing import Literal
 
 from app.llm.prompting import load_prompt, untrusted
 from app.llm.provider import CallContext, LLMProvider, LLMResult
-from app.llm.schemas import FollowupDecision
+from app.llm.schemas import DoubtReply, FollowupDecision
 
 MAX_FOLLOWUPS = 2
 MAX_QUESTIONS_PER_TOPIC = 3  # not counting follow-ups
-MAX_CLARIFICATIONS = 2  # per question
+MAX_CLARIFICATIONS = 5  # per question. Doubts are welcome, and its time limits them too
 LONGEST_SKIP = 40  # words. Somebody who says more than that tried, even if it missed the point
 LEVELS = ("L1", "L2", "L3", "L4")
 OPENING_LEVEL = "L2"
@@ -41,6 +41,7 @@ _FILLER = re.compile(
     r"|okay|please|so|sorry|thank you|thanks|then|this one|uh|um|umm|well|yeah|yes)\b"
 )
 MOVED_ON = "The candidate moved on without answering."
+OUT_OF_TIME = "The time for this question ran out."
 # A follow-up that shares this much of its wording with an earlier question asks the same thing
 REPEATED_SHARE = 0.7
 _QUESTION_WORDS = frozenset(
@@ -61,6 +62,7 @@ async def judge_answer(
     time_left_s: int,
     asked: Sequence[str],
     context: CallContext,
+    code: str = "",
 ) -> LLMResult[FollowupDecision]:
     prompt = load_prompt("followup_decide")
     points = "\n".join(f"- {point}" for point in expected_points)
@@ -72,6 +74,8 @@ async def judge_answer(
     ]
     if claim:
         parts.append(untrusted("claim", claim))
+    if code:
+        parts.append("The code the question is about:\n" + code)
     if asked:
         # Without these the model asks for what it has already been told
         listed = "\n".join(f"- {earlier}" for earlier in asked)
@@ -83,6 +87,36 @@ async def judge_answer(
         user="\n\n".join(parts),
         schema=FollowupDecision,
         model_tier="strong",
+        temperature=0,
+        context=context,
+    )
+
+
+async def reply_to_doubt(
+    llm: LLMProvider,
+    *,
+    question: str,
+    simpler: str | None,
+    files: Sequence[str],
+    doubt: str,
+    context: CallContext,
+) -> LLMResult[DoubtReply]:
+    """What the interviewer says to a doubt.
+
+    The model that judged the message has seen the expected points and the code, and gives them away
+    now and then. This one gets neither, so it can explain freely.
+    """
+    prompt = load_prompt("doubt_reply")
+    parts = [untrusted("question", question), untrusted("files", "\n".join(files))]
+    if simpler:
+        parts.append("Asked again in simpler words:\n" + untrusted("question", simpler))
+    parts.append(untrusted("answer", doubt))
+    return await llm.generate_json(
+        prompt_id=prompt.id,
+        system=prompt.system,
+        user="\n\n".join(parts),
+        schema=DoubtReply,
+        model_tier="strong",  # small models promise to explain, and then do not
         temperature=0,
         context=context,
     )
@@ -103,7 +137,9 @@ def is_skip(answer: str) -> bool:
     return not _FILLER.sub(" ", rest).strip()
 
 
-def skipped(expected_points: Sequence[str], claim: str | None) -> FollowupDecision:
+def skipped(
+    expected_points: Sequence[str], claim: str | None, reason: str = MOVED_ON
+) -> FollowupDecision:
     """The judgement of a message that is no answer: the same one, whoever noticed it."""
     return FollowupDecision(
         depth=1,
@@ -113,7 +149,7 @@ def skipped(expected_points: Sequence[str], claim: str | None) -> FollowupDecisi
         missing_points=list(expected_points),
         next_action="skip",
         followup_question=None,
-        reason=MOVED_ON,
+        reason=reason,
     )
 
 
@@ -121,15 +157,15 @@ def without_repeat(decision: FollowupDecision, asked: Sequence[str]) -> Followup
     """Move on rather than ask what was asked before: the prompt says so, but models still do it."""
     if decision.next_action != "followup" or not decision.followup_question:
         return decision
-    words = _content_words(decision.followup_question)
-    shared = max((len(words & _content_words(earlier)) for earlier in asked), default=0)
+    words = content_words(decision.followup_question)
+    shared = max((len(words & content_words(earlier)) for earlier in asked), default=0)
     if not words or shared < REPEATED_SHARE * len(words):
         return decision
     return decision.model_copy(update={"next_action": "next_topic", "followup_question": None})
 
 
-def _content_words(question: str) -> set[str]:
-    return set(re.findall(r"\w+", question.lower())) - _QUESTION_WORDS
+def content_words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower())) - _QUESTION_WORDS
 
 
 def decide_action(
@@ -140,8 +176,13 @@ def decide_action(
     difficulty: str,
     clarifications: int = 0,
     answer_words: int = 0,
+    out_of_time: bool = False,
 ) -> Action:
     """Apply the hard limits. The model proposes; these rules have the last word."""
+    if out_of_time and decision.next_action == "clarify":
+        return "skip"
+    if out_of_time and decision.next_action in ("followup", "harder"):
+        return "next_topic"
     if decision.next_action == "clarify" and clarifications >= MAX_CLARIFICATIONS:
         return "skip"  # still no answer, so there is nothing to grade
     if decision.next_action == "skip" and (

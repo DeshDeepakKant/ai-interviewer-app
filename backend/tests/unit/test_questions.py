@@ -6,10 +6,12 @@ import pytest
 from app.db.models import CodeChunk
 from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeLLMProvider
+from app.llm.prompting import untrusted
 from app.llm.provider import CallContext
 from app.llm.schemas import Citation, Dimension, FollowupDecision
 from app.services.interview.followups import (
     MOVED_ON,
+    OUT_OF_TIME,
     decide_action,
     harder,
     is_skip,
@@ -164,7 +166,9 @@ async def test_the_judge_gets_the_question_as_untrusted_data() -> None:
         time_left_s=60,
         asked=[f"Why does {HOSTILE} cache them?"],
         context=CallContext(),
+        code=untrusted("code", f"1| # {HOSTILE}"),
     )
+    assert "The code the question is about" in llm.calls[0].user
     assert "Questions already asked" in llm.calls[0].user  # so a follow-up can avoid them
     assert HOSTILE not in outside_blocks(llm.calls[0].user)
     assert result.data.covered_points == [f"Names {HOSTILE}"]
@@ -248,15 +252,47 @@ def test_a_clarification_may_repeat_the_question() -> None:
 
 
 @pytest.mark.parametrize("action", ["followup", "clarify"])
-def test_a_followup_or_clarification_without_a_question_is_invalid(action: str) -> None:
+def test_a_followup_or_clarification_that_says_nothing_is_invalid(action: str) -> None:
     with pytest.raises(ValueError, match=f"required when next_action is {action}"):
         FollowupDecision.model_validate(
             decision("next_topic").model_dump() | {"next_action": action}
         )
 
 
-@pytest.mark.parametrize(("used", "expected"), [(0, "clarify"), (1, "clarify"), (2, "skip")])
-def test_a_question_is_put_in_simpler_words_twice_at_most(used: int, expected: str) -> None:
+def test_a_doubt_can_be_answered_without_changing_the_question() -> None:
+    answered = decision("next_topic").model_dump() | {"next_action": "clarify", "reply": "Sure."}
+    assert FollowupDecision.model_validate(answered).followup_question is None
+
+
+def test_models_are_asked_for_a_reply_but_may_forget_it() -> None:
+    assert "reply" in FollowupDecision.model_json_schema()["required"]
+    forgotten = decision("next_topic").model_dump()
+    del forgotten["reply"]
+    assert FollowupDecision.model_validate(forgotten).reply == ""
+
+
+@pytest.mark.parametrize(
+    ("proposed", "expected"),
+    [
+        ("followup", "next_topic"),
+        ("harder", "next_topic"),
+        ("next_topic", "next_topic"),
+        ("clarify", "skip"),
+        ("skip", "skip"),
+    ],
+)
+def test_when_a_question_is_out_of_time_the_interview_moves_on(
+    proposed: str, expected: str
+) -> None:
+    judged = decision(proposed).model_copy(update={"depth": 1})
+    action = decide_action(
+        judged, followups_used=0, questions_on_topic=1, difficulty="L2", out_of_time=True
+    )
+    assert action == expected
+
+
+@pytest.mark.parametrize(("used", "expected"), [(0, "clarify"), (4, "clarify"), (5, "skip")])
+def test_five_doubts_about_one_question_are_answered(used: int, expected: str) -> None:
     action = decide_action(
         decision("clarify"),
         followups_used=0,
@@ -348,8 +384,10 @@ def test_a_skip_has_a_complete_judgement() -> None:
         "missing_points": ["Names the key", "Says why"],
         "next_action": "skip",
         "followup_question": None,
+        "reply": "",
         "reason": MOVED_ON,
     }
+    assert skipped([], None, OUT_OF_TIME).reason == OUT_OF_TIME
 
 
 def test_difficulty_ladder() -> None:

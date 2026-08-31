@@ -96,7 +96,7 @@ describe('interview connection', () => {
     await settle()
     const socket = FakeSocket.latest
     socket.accept()
-    socket.receive({ type: 'ended', report_url: '/whatever' })
+    socket.receive({ type: 'ended', report_url: '/whatever', remark: null })
     socket.drop()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(FakeSocket.all).toHaveLength(1)

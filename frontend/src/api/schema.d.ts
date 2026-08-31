@@ -773,6 +773,8 @@ export interface components {
             outcome: "answered" | "skipped" | "clarified" | "unanswered";
             /** Question */
             question: string;
+            /** Remark */
+            remark: string | null;
             /** Spoken */
             spoken: boolean;
             /** Stt Confidence */
@@ -1063,6 +1065,8 @@ export interface components {
             id: string;
             /** Idx */
             idx: number;
+            /** Remark */
+            remark: string | null;
             /**
              * Role
              * @enum {string}
