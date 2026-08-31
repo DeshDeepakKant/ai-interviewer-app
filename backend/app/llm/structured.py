@@ -19,6 +19,7 @@ from app.llm.provider import (
     CallRecorder,
     LLMError,
     LLMOutputError,
+    LLMQuotaError,
     LLMResult,
 )
 
@@ -86,6 +87,9 @@ async def checked_json[T: BaseModel](
         started = time.perf_counter()
         try:
             reply = await send(text)
+        except LLMQuotaError:
+            await record(started, 0, 0, "daily quota used up")
+            raise
         except RequestFailed as exc:
             await record(started, exc.tokens_in, exc.tokens_out, exc.reason)
             raise RequestFailed(f"{prompt_id}: request to {model} failed: {exc.reason}") from exc

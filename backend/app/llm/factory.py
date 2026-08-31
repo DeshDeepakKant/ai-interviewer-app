@@ -6,7 +6,6 @@ from app.llm.gemini import (
     GeminiEmbeddingProvider,
     GeminiProvider,
     create_client,
-    create_embedding_client,
 )
 from app.llm.provider import CallRecorder, EmbeddingProvider, LLMConfigError, LLMProvider
 
@@ -68,7 +67,7 @@ def build_embeddings(settings: Settings, recorder: CallRecorder) -> EmbeddingPro
     _require(settings, "embeddings, which always come from Gemini", "gemini_api_key", "embed_model")
     _require_prices(settings, settings.embed_model)
     return GeminiEmbeddingProvider(
-        create_embedding_client(settings.gemini_api_key.get_secret_value()),
+        create_client(settings.gemini_api_key.get_secret_value()),
         settings.embed_model,
         settings.embed_dim,
         settings.llm_prices,

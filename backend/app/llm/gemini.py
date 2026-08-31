@@ -29,12 +29,14 @@ from app.llm.structured import Reply, RequestFailed, checked_json, cost_of
 logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_MS = 120_000
-# How often a batch may wait for the quota. Queries give up sooner: a candidate may be waiting for
-# the next question, and the interview is locked for 300 s at most.
-QUOTA_WAITS: Mapping[EmbedTask, int] = {"document": 5, "query": 2}
+# How often one request may wait for the quota
+QUOTA_WAITS = 5
+# In an interview it gives up sooner: the candidate is waiting, and a step is cut off after 290 s
+INTERVIEW_QUOTA_WAITS = 2
 QUOTA_WAIT_S = 30.0  # when Gemini does not say how long
 QUOTA_MARGIN_S = 2.0
 MAX_QUOTA_WAIT_S = 90.0
+RETRIED = [408, 500, 502, 503, 504, 529]  # by the SDK. 429 is left to the providers below.
 DAILY_QUOTA_USED_UP = (
     "The Gemini key's free daily quota is used up. "
     "Try again tomorrow, or enable billing on the key."
@@ -44,21 +46,12 @@ DAILY_QUOTA_USED_UP = (
 def create_client(
     api_key: str, http_options: types.HttpOptions | None = None, attempts: int = 5
 ) -> genai.Client:
-    """A client that retries 408, 429, 5xx and network errors with exponential backoff."""
+    """A client that retries network errors and those in RETRIED with exponential backoff."""
     options = http_options or types.HttpOptions()
     options.timeout = REQUEST_TIMEOUT_MS
     options.retry_options = options.retry_options or types.HttpRetryOptions(attempts=attempts)
+    options.retry_options.http_status_codes = RETRIED
     return genai.Client(api_key=api_key, vertexai=False, http_options=options)
-
-
-def create_embedding_client(
-    api_key: str, http_options: types.HttpOptions | None = None
-) -> genai.Client:
-    """Like create_client, but leaves 429 to GeminiEmbeddingProvider, which waits for the quota."""
-    options = http_options or types.HttpOptions()
-    options.retry_options = options.retry_options or types.HttpRetryOptions()
-    options.retry_options.http_status_codes = [408, 500, 502, 503, 504, 529]
-    return create_client(api_key, options)
 
 
 class GeminiProvider:
@@ -69,12 +62,14 @@ class GeminiProvider:
         prices: Mapping[str, ModelPrice],
         recorder: CallRecorder,
         thinking_level: str | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._client = client
         self._models = models
         self._prices = prices
         self._recorder = recorder
         self._thinking_level = thinking_level
+        self._sleep = sleep
 
     async def generate_json[T: BaseModel](
         self,
@@ -101,13 +96,26 @@ class GeminiProvider:
             else None,
         )
 
+        in_interview = context is not None and context.interview_id is not None
+        waits_left = INTERVIEW_QUOTA_WAITS if in_interview else QUOTA_WAITS
+
+        async def request(text: str) -> types.GenerateContentResponse:
+            nonlocal waits_left
+            while True:
+                try:
+                    return await self._client.aio.models.generate_content(
+                        model=model, contents=text, config=config
+                    )
+                except (errors.APIError, httpx2.HTTPError) as exc:
+                    delay = _quota_delay(exc)
+                    if delay is None or not waits_left:
+                        raise RequestFailed(_reason(exc)) from None
+                waits_left -= 1
+                logger.warning("Gemini quota of %s used up, waiting %.0f s", model, delay)
+                await self._sleep(delay)
+
         async def send(text: str) -> Reply:
-            try:
-                response = await self._client.aio.models.generate_content(
-                    model=model, contents=text, config=config
-                )
-            except (errors.APIError, httpx2.HTTPError) as exc:
-                raise RequestFailed(_reason(exc)) from None
+            response = await request(text)
             usage = response.usage_metadata or types.GenerateContentResponseUsageMetadata()
             return Reply(
                 response.text or "",  # None when the reply was blocked
@@ -181,6 +189,8 @@ class GeminiEmbeddingProvider:
         self, texts: Sequence[str], task: EmbedTask
     ) -> types.EmbedContentResponse:
         """When the minute's quota is used up, wait as long as Gemini asks and send it again."""
+        # Queries are mostly for the next question of an interview
+        limit = QUOTA_WAITS if task == "document" else INTERVIEW_QUOTA_WAITS
         waits = 0
         while True:
             started = time.perf_counter()
@@ -189,7 +199,7 @@ class GeminiEmbeddingProvider:
             except (errors.APIError, httpx2.HTTPError) as exc:
                 await self._record(started, 0, _reason(exc))
                 delay = _quota_delay(exc)
-                if delay is None or waits == QUOTA_WAITS[task]:
+                if delay is None or waits == limit:
                     raise self._failed(exc) from None
             else:
                 await self._record(started, _tokens(response, texts))
