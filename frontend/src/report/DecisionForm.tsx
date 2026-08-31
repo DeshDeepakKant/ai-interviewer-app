@@ -10,7 +10,8 @@ import { DECISIONS, decisionLabel } from './rubric'
 /** The only place an outcome is set. Nothing is selected until a person selects it. */
 export function DecisionForm({ report }: { report: Report }) {
   const queryClient = useQueryClient()
-  const [choice, setChoice] = useState<Decision | null>(report.decision)
+  const [picked, setPicked] = useState<Decision | null>(null)
+  const choice = picked ?? report.decision
   const [problem, setProblem] = useState<string | null>(null)
 
   const save = useMutation({
@@ -21,6 +22,7 @@ export function DecisionForm({ report }: { report: Report }) {
       }),
     onSuccess: (updated) => {
       queryClient.setQueryData(reportQuery(report.interview_id).queryKey, updated)
+      setPicked(null)
       return queryClient.invalidateQueries({ queryKey: reviewQuery.queryKey })
     },
   })
@@ -33,24 +35,24 @@ export function DecisionForm({ report }: { report: Report }) {
 
   return (
     <div>
-      <p role="status" className={report.decision ? 'text-lg font-[600]' : 'text-muted'}>
+      <p role="status" className={report.decision ? 'font-[600]' : 'text-muted'}>
         {report.decision
           ? `${decisionLabel(report.decision)}${report.decided_by ? ` by ${report.decided_by}` : ''}`
           : 'No decision yet.'}
       </p>
-      <form onSubmit={onSubmit} className="mt-4">
+      <form onSubmit={onSubmit} className="no-print mt-3">
         <fieldset>
           <legend className="sr-only">Decision</legend>
-          <div className="space-y-2">
+          <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-1">
             {DECISIONS.map(({ value, title }) => (
               <label key={value} className="option font-[550]">
                 <input
                   type="radio"
                   name="decision"
-                  className="size-4 translate-y-0.5 accent-[var(--act)]"
+                  className="size-4 translate-y-0.5"
                   value={value}
                   checked={choice === value}
-                  onChange={() => setChoice(value)}
+                  onChange={() => setPicked(value)}
                 />
                 {title}
               </label>
@@ -58,7 +60,7 @@ export function DecisionForm({ report }: { report: Report }) {
           </div>
         </fieldset>
         <ErrorText error={problem ?? save.error} />
-        <Button type="submit" variant="primary" className="mt-4 w-full" busy={save.isPending}>
+        <Button type="submit" variant="primary" className="mt-3 w-full sm:w-auto xl:w-full" busy={save.isPending}>
           {report.decision ? 'Change decision' : 'Record decision'}
         </Button>
       </form>

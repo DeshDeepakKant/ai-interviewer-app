@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { api } from '../api/client'
-import { reportQuery } from '../api/queries'
+import { reportQuery, reviewQuery } from '../api/queries'
 import type { Score, ScoreOverride } from '../api/types'
 import { Button } from '../components/Button'
 import { ErrorText } from '../components/Feedback'
 import { inputClass } from '../components/Field'
+import { scoreWord } from '../lib/score'
 
 const CHOICES = [1, 2, 3, 4]
 const MIN_REASON = 3
@@ -21,9 +22,9 @@ interface OverrideFormProps {
 export function OverrideForm({ score, title, reportId, interviewId }: OverrideFormProps) {
   const id = useId()
   const queryClient = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [value, setValue] = useState(score.human?.score ?? null)
-  const [reason, setReason] = useState(score.human?.rationale ?? '')
+  const [state, setState] = useState<'untouched' | 'open' | 'closed'>('untouched')
+  const [value, setValue] = useState<number | null>(null)
+  const [reason, setReason] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
 
   const save = useMutation({
@@ -39,14 +40,35 @@ export function OverrideForm({ score, title, reportId, interviewId }: OverrideFo
           scores: report.scores.map((other) => (other.id === updated.id ? updated : other)),
         },
       )
-      setOpen(false)
+      setState('closed')
+      // The overall score counts the new one: the server works it out
+      return Promise.all(
+        [reportQuery(interviewId).queryKey, reviewQuery.queryKey].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      )
     },
   })
 
-  if (!open) {
+  if (state !== 'open') {
+    const action = score.human ? 'Change your score' : 'Give your own score'
+    const open = () => {
+      setValue(score.human?.score ?? null)
+      setReason(score.human?.rationale ?? '')
+      setProblem(null)
+      save.reset()
+      setState('open')
+    }
     return (
-      <Button onClick={() => setOpen(true)} aria-label={`${score.human ? 'Change your score' : 'Give your own score'}: ${title}`}>
-        {score.human ? 'Change your score' : 'Give your own score'}
+      <Button
+        size="sm"
+        className="no-print"
+        onClick={open}
+        // Keyboard focus was in the form that has just gone
+        autoFocus={state === 'closed'}
+        aria-label={`${action}: ${title}`}
+      >
+        {action}
       </Button>
     )
   }
@@ -63,23 +85,25 @@ export function OverrideForm({ score, title, reportId, interviewId }: OverrideFo
   }
 
   return (
-    <form onSubmit={onSubmit} className="max-w-prose space-y-4 rounded-inset bg-pen-wash p-4 sm:p-5">
+    <form onSubmit={onSubmit} className="no-print max-w-prose space-y-4 border-t border-rule pt-4">
       <fieldset>
         <legend className="font-[600]">Your score for {title.toLowerCase()}</legend>
-        <p className="text-sm text-muted">
-          The AI gave {score.score}. Its score stays visible beside yours.
-        </p>
-        <div className="mt-3 flex gap-2">
+        <p className="text-sm text-muted">Out of 4. The AI’s score stays visible beside yours.</p>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {CHOICES.map((choice) => (
-            <label key={choice} className="option bg-field font-[550]">
+            <label key={choice} className="option font-[550]">
               <input
                 type="radio"
                 name={`${id}-score`}
-                className="size-4 translate-y-0.5 accent-[var(--act)]"
+                className="size-4 translate-y-0.5"
+                autoFocus={choice === (value ?? 1)}
                 checked={value === choice}
                 onChange={() => setValue(choice)}
               />
-              {choice}
+              <span>
+                {choice}{' '}
+                <span className="block text-sm font-normal text-muted">{scoreWord(choice)}</span>
+              </span>
             </label>
           ))}
         </div>
@@ -99,10 +123,10 @@ export function OverrideForm({ score, title, reportId, interviewId }: OverrideFo
       </div>
       <ErrorText error={problem ?? save.error} />
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" busy={save.isPending}>
+        <Button type="submit" busy={save.isPending}>
           Save score
         </Button>
-        <Button onClick={() => setOpen(false)}>Cancel</Button>
+        <Button onClick={() => setState('closed')}>Cancel</Button>
       </div>
     </form>
   )
