@@ -1,8 +1,8 @@
-# AI Interviewer: Architecture (v2, Gemini + FastAPI + pgvector)
+# AI Interviewer: Architecture (v2, FastAPI + pgvector + DeepSeek or Gemini)
 
 An AI that interviews candidates about their own projects. It reads the resume, analyses the linked repos read-only, runs an adaptive interview grounded in `file:line` evidence, and produces a scored report that a human reviews. It recommends and never auto-rejects.
 
-**What changed from v1:** Gemini is the default LLM (still behind a provider-agnostic layer), voice is a first-class but pluggable component using Gnani.ai's Vachana API (the spec's "Gyani AI"), auth is JWT in FastAPI, and pgvector is the only vector store.
+**What changed from v1:** the LLM is DeepSeek or Gemini (behind a provider-agnostic layer), voice is a first-class but pluggable component using Gnani.ai's Vachana API (the spec's "Gyani AI"), auth is JWT in FastAPI, and pgvector is the only vector store.
 
 ## 1. Components
 
@@ -10,13 +10,13 @@ An AI that interviews candidates about their own projects. It reads the resume, 
 |---|---|---|
 | Web UI | Sign-in, upload, project/repo confirmation, live interview (text or voice), report, reviewer dashboard | React + TS + Vite |
 | API | Auth, REST + WebSocket, rate limits | FastAPI, JWT (access 15 min, refresh 7 days) |
-| Resume Parser | PDF → text → projects, skills, claims, links | pdfplumber, Gemini structured output |
+| Resume Parser | PDF → text → projects, skills, claims, links | pdfplumber, LLM structured output |
 | Job Queue | Resume parsing, repo analysis and scoring off the request path; cron clean-ups | Redis + Arq |
-| Repo Analyzer (worker) | Clone, secret scan, parse, code graph, authorship, hotspots, summaries, embeddings | git, regex secret scanner, tree-sitter, Gemini |
+| Repo Analyzer (worker) | Clone, secret scan, parse, code graph, authorship, hotspots, summaries, embeddings | git, regex secret scanner, tree-sitter, LLM, Gemini embeddings |
 | Knowledge Store | Relational data, code graph, chunks + embeddings | Postgres 16 + pgvector (HNSW index) |
 | Interview Engine | Stateful ask → answer → evaluate → follow-up loop | LangGraph + `langgraph-checkpoint-postgres` |
-| Scoring Engine | Rubric scores with transcript quote + `file:line` | Gemini structured output |
-| LLM Gateway | `LLMProvider` / `EmbeddingProvider` interfaces, retries, JSON validation, cost metering | `google-genai`; `FakeLLMProvider` for tests |
+| Scoring Engine | Rubric scores with transcript quote + `file:line` | LLM structured output |
+| LLM Gateway | `LLMProvider` / `EmbeddingProvider` interfaces, retries, JSON validation, cost metering, daily spending limit | Gemini (`google-genai`) and DeepSeek (HTTP) adapters; `FakeLLMProvider` for tests |
 | Voice Gateway | `SpeechProvider` interface: `transcribe()` and `synthesize()` | Gnani.ai (Vachana) adapter + `FakeSpeechProvider` |
 | Eval Harness | Offline metrics | pytest + scripts in `evals/` |
 | Observability | Per-call log of model, tokens, cost, latency | `llm_calls` table + structured logs (OpenTelemetry optional, later) |
@@ -49,7 +49,7 @@ flowchart LR
     IE --> SC[Scoring Engine]
     SC --> DB
 
-    RP & SUM & IE & SC --> LLM[LLM Gateway<br/>Gemini adapter]
+    RP & SUM & IE & SC --> LLM[LLM Gateway<br/>Gemini or DeepSeek adapter]
     API <--> VG[Voice Gateway<br/>Gnani Vachana adapter]
 ```
 
@@ -77,8 +77,8 @@ clone (shallow, size cap) → secret scan + redact → language detect → tree-
 - **Code graph:** nodes `file`, `class`, `function`; edges `imports`, `calls`, `defines`. Postgres adjacency tables; no graph DB.
 - **Authorship:** `git log --numstat` + `git blame --porcelain`, matched against the candidate's confirmed emails (the account email until they set some). Signals (soft, with explanation): no commit matches the candidate's emails, single huge initial commit, very compressed timeline, high similarity to a known template README. Never part of the score.
 - **Hotspots:** `authored_share × call-graph degree × size/complexity`, top 20 per repo.
-- **Chunking:** one chunk per function/class up to 120 lines (larger ones split), other code and config in 60-line windows, with `path`, `start_line`, `end_line`, `authored_share`. README and other prose files (`.md`, `.rst`) are not chunked, so they are never evidence. At most 3,000 chunks per repo, the candidate's own code first. Embedded with Gemini embeddings into `vector(N)` where N = `EMBED_DIM`.
-- **Summaries:** only the hotspots and their files (up to 10) are summarised, then the repo (from those plus the README and file list). Cached in `summary_cache` by input hash, prompt version and model tier.
+- **Chunking:** one chunk per function/class up to 120 lines (larger ones split), other code and config in 60-line windows, with `path`, `start_line`, `end_line`, `authored_share`. README and other prose files (`.md`, `.rst`) are not chunked, so they are never evidence. At most 1,000 chunks per repo, the candidate's own code first. Embedded with Gemini embeddings into `vector(N)` where N = `EMBED_DIM`.
+- **Summaries:** only the hotspots and their files (up to 10) are summarised, then the repo (from those plus the README and file list). Cached in `summary_cache` by owner, model, input hash, prompt version and model tier.
 - **Claim matching:** each claim → supporting chunks (vector search + keyword) or `unverified` (probe in interview).
 
 ## 5. Interview state machine (LangGraph)
@@ -121,10 +121,15 @@ class EmbeddingProvider(Protocol):
     async def verify_dimension(self) -> None: ...  # worker startup: vectors must fit EMBED_DIM
 ```
 
-- `GeminiProvider` uses `google-genai` with `response_mime_type="application/json"` and `response_json_schema` (the Pydantic model's JSON Schema), then re-validates with Pydantic.
+- `LLM_PROVIDER` picks `gemini`, `deepseek` or `fake` (offline, canned replies). Embeddings come from Gemini with either real one, because DeepSeek has no embedding model, so both need `GEMINI_API_KEY`.
+- `GeminiProvider` uses `google-genai` with `response_mime_type="application/json"` and `response_json_schema` (the Pydantic model's JSON Schema). `DeepSeekProvider` uses JSON mode, which enforces no schema, so the schema goes into the system prompt.
+- `checked_json` (`structured.py`) is the same for both: it validates the reply with Pydantic, asks once more with the validation error if it does not match, and records every attempt.
 - Tiers: `fast` for summaries and parsing, `strong` for questions, follow-ups and scoring. Model IDs come from env.
-- Retries: the SDK's exponential backoff on 408/429/5xx and network errors; one repair retry on schema failure.
-- Every attempt writes an `llm_calls` row (prompt id/version, model, tokens in/out, cost, latency, ok/error, and the interview or repo id from `CallContext`).
+- Retries: up to 5 attempts with exponential backoff on 408/429/5xx and network errors. DeepSeek also retries replies it cut short itself, and gets 120 s for one reply with all its retries, because an interview turn is locked for 300 s.
+- Gemini's quota: the free tier takes a few prompts and embeds 100 texts a minute (requests hold 45). A refused request is sent again after the wait Gemini asks for, up to 5 times, or twice in an interview. Once the day's quota is used up it fails at once and says so.
+- Every attempt writes an `llm_calls` row (prompt id/version, model, tokens in/out, cost, latency, ok/error, and the interview or repo id from `CallContext`). Embedding requests are rows with prompt id `embed` and no interview or repo id.
+- Daily spending limit: `LLM_DAILY_BUDGET_USD` (default 5) covers the whole server. Before every prompt and embedding request, `budget.py` adds up what `llm_calls` says the last 24 hours have cost, and at the limit refuses with a message for the user. Costs use the paid prices in `LLM_PRICES`, even on a free tier. The app does not start with a model that has no price.
+- Who gets the data: with `LLM_PROVIDER=gemini`, resume text, code and answers go to Google; with `deepseek`, they go to DeepSeek. Code chunks and search queries (resume claims and topic titles) always go to Google, for embeddings. Google may use what it is sent on Gemini's free tier to improve its products.
 - Use Gemini context caching for the stable prefix (system prompt + rubric + repo summary) once the MVP works; it is an optimisation, not a dependency, and is not used yet.
 
 ## 7. Voice layer (Gnani.ai Vachana)
@@ -147,5 +152,5 @@ class SpeechProvider(Protocol):
 - **Prompt injection:** untrusted text in delimited blocks; no tools that act on the outside world; schema-validated outputs; a canary detector flags text like "ignore previous instructions" and records it as a signal.
 - **PII:** resumes encrypted at rest (Fernet with key from env), retention TTL (90 days by default, removed by a daily cron job), candidate can delete their data (`DELETE /api/v1/me/data`, which also clears LangGraph's checkpoints).
 - **Authz:** candidates see only their own data and never reviewer notes.
-- **Cost:** per-interview token budget with a hard stop; costs computed from a price table in config.
+- **Cost:** per-interview token budget with a hard stop, and a daily spending limit for the whole server (section 6); costs computed from a price table in config.
 - **Fairness:** scores reflect demonstrated understanding; authorship never scores; human makes every decision; README lists limitations (private repos, pair-programmed work, non-English comments, STT errors on accents).
