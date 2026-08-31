@@ -44,14 +44,18 @@ export function DashboardPage() {
 }
 
 function Overview({ work }: { work: Work }) {
-  const latest = work.interviews.find(({ status }) => status === 'done')
+  const finished = work.interviews.filter(({ status }) => status === 'done')
+  // One that was ended without an answer says nothing about how it has gone so far
+  const scored = finished.find(({ overall }) => overall !== null)
+  const latest = scored ?? finished[0]
+  const title = latest === finished[0] ? 'Latest report' : 'Latest report with a score'
   return (
     <div className="space-y-5">
       <NextPanel work={work} />
       {work.interviews.length > 0 && <Figures work={work} latest={latest} />}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <RecentInterviews interviews={work.interviews} />
-        {latest && <LatestReport interview={latest} />}
+        {latest && <LatestReport title={title} interview={latest} />}
       </div>
     </div>
   )
@@ -124,7 +128,7 @@ function Figures({ work, latest }: { work: Work; latest: Interview | undefined }
       <Stat
         label="Areas scored"
         value={latest?.areas_assessed ?? 0}
-        note={`of ${DIMENSIONS.length}, in the latest report`}
+        note={`of ${DIMENSIONS.length}, in ${latest?.overall ? 'that' : 'the latest'} report`}
       />
       <Stat label="Questions answered" value={answered} note={`in ${count(interviews.length, 'interview')}`} />
       <Stat label="Projects ready" value={ready} note={`of ${projects.length}`} />
@@ -198,13 +202,13 @@ function InterviewRow({ interview }: { interview: Interview }) {
   )
 }
 
-/** The five areas of the newest report, and the first thing to work on. */
-function LatestReport({ interview }: { interview: Interview }) {
+/** The five areas of one report, and the first thing to work on. */
+function LatestReport({ title, interview }: { title: string; interview: Interview }) {
   const { data: report, error, refetch } = useQuery(reportQuery(interview.id))
   const scores = new Map(report?.scores.map(({ dimension, score }) => [dimension, score]))
   const improve = report?.improvements[0]
   return (
-    <Section title="Latest report" note={formatDate(interview.created_at)}>
+    <Section title={title} note={formatDate(interview.created_at)}>
       {error && !report && <LoadError error={error} onRetry={() => void refetch()} />}
       {!error && !report && <Loading>Loading the report</Loading>}
       {report && (
