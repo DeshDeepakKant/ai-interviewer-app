@@ -98,7 +98,7 @@ leaves the rest to the retries. How strictly the account limit is enforced is un
 
 The docs' page on data retention was empty when read. We don't know whether Gnani stores recordings, uses
 them for training, or where they are processed. **Ask Gnani before real candidates use voice.** Until then,
-keep `VOICE_PROVIDER=off` or `fake` for real interviews.
+set `VOICE_PROVIDER=off` for real interviews. The demo deployment has it on.
 
 On our side, recordings exist only during the request: they are written to a temporary folder for ffmpeg,
 which is deleted before the response is sent, and are never stored in the database or logs. Only the edited

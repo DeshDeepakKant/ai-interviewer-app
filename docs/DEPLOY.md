@@ -57,6 +57,7 @@ If a deployment fails, the service's log says why, and the version before it kee
    | `LLM_PROVIDER` | `groq` |
    | `GROQ_API_KEY` | the Groq key |
    | `GEMINI_API_KEY` | the Google key |
+   | `VOICE_PROVIDER_API_KEY` | the Gnani key, for answering by voice ([VOICE_PROVIDER.md](VOICE_PROVIDER.md)) |
 
 4. Choose **Save and deploy**. If a key is missing, the deployment fails and the log names it.
 5. Analyse your repos again. Those analysed in demo mode have no usable search index.
@@ -195,7 +196,7 @@ Any host that runs a container will do. It needs:
 - The settings in `render.yaml`. Make `JWT_SECRET` and `DATA_ENCRYPTION_KEY` with
   `openssl rand -hex 32`. Set `CLIENT_IP_HEADER` to the header of that host's proxy.
 
-The container listens on `PORT`, or 8000. The health check is `/health`. Keep `VOICE_PROVIDER` at
+The container listens on `PORT`, or 8000. The health check is `/health`. For real candidates, keep `VOICE_PROVIDER` at
 `off` until Gnani has said how long it keeps audio ([VOICE_PROVIDER.md](VOICE_PROVIDER.md)).
 
 ## Try the image locally
