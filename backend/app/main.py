@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from arq.connections import ArqRedis
 from fastapi import APIRouter, FastAPI
@@ -14,7 +14,11 @@ from app.services.interview.checkpoints import LazyCheckpointer
 from app.services.interview.engine import InterviewEngine
 from app.services.jobs import ArqJobQueue
 from app.voice.factory import build_speech
-from app.web import SinglePageApp
+from app.web import SecurityHeaders, SinglePageApp
+from app.workers.worker import worker_thread
+
+# Enough for any JSON this API accepts. Routes that take a file set their own limit.
+MAX_BODY_BYTES = 64 * 1024
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,7 +40,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         app.state.interview_engine = interview_engine
         try:
-            yield
+            await checkpointer.create_tables()
+            async with worker_thread(settings) if settings.worker_in_api else nullcontext():
+                yield
         finally:
             await checkpointer.close()
             if speech is not None:
@@ -44,7 +50,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.redis.aclose()
             await app.state.engine.dispose()
 
-    app = FastAPI(title="AI Interviewer", lifespan=lifespan)
+    hosted = settings.web_dist is not None
+    app = FastAPI(
+        title="AI Interviewer",
+        lifespan=lifespan,
+        max_body_size=MAX_BODY_BYTES,
+        # The page at /docs loads scripts from a CDN: not on an origin where people are signed in
+        openapi_url=None if hosted else "/openapi.json",
+    )
     app.state.settings = settings
     app.include_router(health.router)
 
@@ -53,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         api.include_router(module.router)
     app.include_router(api)
     if settings.web_dist is not None:
+        app.add_middleware(SecurityHeaders)
         # Last, so it only answers paths that no API route matched
         app.mount("/", SinglePageApp(directory=settings.web_dist, html=True), name="web")
     return app

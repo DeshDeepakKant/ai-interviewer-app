@@ -24,7 +24,7 @@ class LoginIn(BaseModel):
 
 
 class RefreshIn(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(max_length=1000)
 
 
 class TokensOut(BaseModel):
@@ -77,12 +77,23 @@ async def login(body: LoginIn, service: AuthServiceDep) -> TokenPair:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password") from exc
 
 
-@router.post("/refresh", response_model=TokensOut)
+@router.post(
+    "/refresh", response_model=TokensOut, dependencies=[Depends(limit_by_ip("refresh", 60, 60))]
+)
 async def refresh(body: RefreshIn, service: AuthServiceDep) -> TokenPair:
     try:
         return await service.refresh(body.refresh_token)
     except InvalidTokenError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token") from exc
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(limit_by_ip("logout", 60, 60))],
+)
+async def logout(body: RefreshIn, service: AuthServiceDep) -> None:
+    await service.logout(body.refresh_token)
 
 
 @router.get("/me", response_model=UserOut)

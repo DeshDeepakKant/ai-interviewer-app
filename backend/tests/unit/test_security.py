@@ -1,3 +1,4 @@
+import asyncio
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -6,8 +7,15 @@ from uuid import RFC_4122, uuid4
 import pytest
 from pydantic import ValidationError
 
+from app.core import security
 from app.core.config import Settings
-from app.core.security import InvalidTokenError, issue_token, read_token
+from app.core.security import (
+    InvalidTokenError,
+    hash_password,
+    issue_token,
+    read_token,
+    verify_password,
+)
 from app.db.base import uuid7
 
 MakeSettings = Callable[..., Settings]
@@ -49,3 +57,26 @@ def test_uuid7_is_valid_and_sorts_by_creation() -> None:
     assert {(id_.version, id_.variant) for id_ in ids} == {(7, RFC_4122)}
     assert ids == sorted(ids)
     assert len(set(ids)) == 200
+
+
+async def test_a_password_is_only_verified_by_itself() -> None:
+    hashed = await hash_password("correct horse battery")
+    assert await verify_password("correct horse battery", hashed)
+    assert not await verify_password("correct horse", hashed)
+
+
+async def test_passwords_are_hashed_one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    running, most = 0, 0
+
+    class SlowHash:
+        def hash(self, password: str) -> str:
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            time.sleep(0.01)
+            running -= 1
+            return password
+
+    monkeypatch.setattr(security, "_password_hash", SlowHash())
+    assert await asyncio.gather(*map(hash_password, "abcd")) == ["a", "b", "c", "d"]
+    assert most == 1
