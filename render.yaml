@@ -44,18 +44,20 @@ services:
       - key: DATA_ENCRYPTION_KEY  # keep a copy: without it, stored resumes cannot be read
         generateValue: true
 
-      # Blank is the demo mode, with canned replies. "deepseek" needs both keys below.
+      # Blank is the demo mode, with canned replies. "groq" needs the keys of Groq and Gemini.
       - key: LLM_PROVIDER
         sync: false
-      - key: DEEPSEEK_API_KEY
+      - key: GROQ_API_KEY
         sync: false
-      - key: GEMINI_API_KEY  # for embeddings, which DeepSeek does not have; comma-separate several
+      - key: DEEPSEEK_API_KEY  # only for LLM_PROVIDER=deepseek, with its models below
+        sync: false
+      - key: GEMINI_API_KEY  # for embeddings, which Groq does not have; comma-separate several
         sync: false
       - key: LLM_MODEL_FAST
-        value: deepseek-flash
+        value: openai/gpt-oss-20b
       - key: LLM_MODEL_STRONG
-        value: deepseek-v4-pro
-      - key: LLM_THINKING_LEVEL
+        value: openai/gpt-oss-120b
+      - key: LLM_THINKING_LEVEL  # Groq ignores it
         value: low
       - key: EMBED_MODEL
         value: gemini-embedding-2

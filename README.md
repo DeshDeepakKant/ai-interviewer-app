@@ -79,8 +79,8 @@ make migrate
 
 Open http://localhost:5173. Without a `.env` it runs in demo mode: canned AI replies, clearly
 labelled, so every screen works offline. For real interviews copy `.env.example` to `.env` and set
-`LLM_PROVIDER=deepseek`, `DEEPSEEK_API_KEY` and `GEMINI_API_KEY` (or `LLM_PROVIDER=gemini` with
-Gemini's model names and only its key). Make a reviewer with
+`LLM_PROVIDER=deepseek`, `DEEPSEEK_API_KEY` and `GEMINI_API_KEY`. `groq`, `openrouter` and `gemini`
+work too, each with its own key and model names. Make a reviewer with
 `docker compose exec api python -m app.cli set-role you@example.com reviewer`.
 
 | Command | What it does |
@@ -97,7 +97,7 @@ Deploying: one image serves the API and the web client, see [docs/DEPLOY.md](doc
 
 | Goes to | What | When |
 |---|---|---|
-| DeepSeek, or Google with `LLM_PROVIDER=gemini` | Resume text, code from the repo without its secrets, the questions and answers | Reading a resume, analysing a repo, interviewing, scoring |
+| The service in `LLM_PROVIDER`: DeepSeek, Groq, OpenRouter or Google | Resume text, code from the repo without its secrets, the questions and answers | Reading a resume, analysing a repo, interviewing, scoring |
 | Google (Gemini embeddings) | Code from the repo without its secrets, resume claims | Analysing a repo, matching claims |
 | Gnani.ai, only with `VOICE_PROVIDER=gyani` | Recorded answers and the text of the questions | When a candidate records an answer or has a question read aloud |
 
