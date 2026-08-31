@@ -12,7 +12,7 @@ import pytest
 from app.core.config import ModelPrice
 from app.llm import deepseek
 from app.llm.deepseek import DeepSeekProvider, create_deepseek_client
-from app.llm.provider import CallRecord, LLMOutputError
+from app.llm.provider import CallRecord, LLMOutputError, LLMQuotaError
 from app.llm.schemas import ResumeParse
 from app.llm.structured import RequestFailed
 
@@ -181,6 +181,39 @@ async def test_temporary_failures_are_retried_with_growing_waits() -> None:
     assert len(api.waits) == 4
     for wait, base in zip(api.waits, (1, 2, 4, 8), strict=True):
         assert base <= wait <= base * 1.25
+
+
+def limited(seconds: str) -> httpx2.Response:
+    return httpx2.Response(429, headers={"retry-after": seconds})
+
+
+async def test_waits_as_long_as_the_service_asks_and_keeps_its_attempts() -> None:
+    api = FakeApi(*[limited("20") for _ in range(6)], httpx2.Response(500), reply(GOOD))
+    result = await parse(api.provider(Recorder()))
+    assert result.data.skills == ["Python"]
+    assert all(20 <= wait <= 25 for wait in api.waits[:6])
+    assert api.waits[6] <= 1.25  # the 500 was the first failed attempt
+
+
+@pytest.mark.parametrize("header", ["", "soon", "nan", "inf", "-5"])
+async def test_an_unreadable_wait_falls_back_to_our_own(header: str) -> None:
+    api = FakeApi(limited(header), reply(GOOD))
+    await parse(api.provider(Recorder()))
+    assert 1 <= api.waits[0] <= 1.25
+
+
+async def test_a_used_up_daily_quota_is_reported_at_once() -> None:
+    api, recorder = FakeApi(limited("13824")), Recorder()
+    with pytest.raises(LLMQuotaError, match="quota for now is used up"):
+        await parse(api.provider(recorder))
+    assert api.waits == []
+    assert [call.ok for call in recorder.calls] == [False]
+
+
+async def test_a_reply_that_groq_refuses_as_bad_json_is_asked_for_again() -> None:
+    refused = httpx2.Response(400, json={"error": {"code": "json_validate_failed"}})
+    result = await parse(FakeApi(refused, reply(GOOD)).provider(Recorder()))
+    assert result.data.skills == ["Python"]
 
 
 async def test_gives_up_after_five_attempts() -> None:

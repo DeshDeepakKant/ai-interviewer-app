@@ -40,6 +40,7 @@ def test_groq_and_openrouter_send_their_key_to_their_own_address(
     assert isinstance(llm, DeepSeekProvider)
     assert str(llm._client.base_url).rstrip("/") == url
     assert llm._client.headers["authorization"] == "Bearer their-key"
+    assert llm._service.lower() == name  # error messages name the right service
 
 
 @pytest.mark.parametrize(

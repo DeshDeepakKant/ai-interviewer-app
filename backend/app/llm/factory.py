@@ -94,6 +94,7 @@ def _openai_style(settings: Settings, recorder: CallRecorder) -> LLMProvider:
         settings.llm_prices,
         recorder,
         thinking_level=None,
+        service="Groq" if groq else "OpenRouter",
     )
 
 

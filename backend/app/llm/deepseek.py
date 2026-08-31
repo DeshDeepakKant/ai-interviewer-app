@@ -5,6 +5,7 @@ Embeddings are not here: DeepSeek documents no embedding model.
 
 import asyncio
 import json
+import math
 import random
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
@@ -13,7 +14,7 @@ import httpx2
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import ModelPrice
-from app.llm.provider import CallContext, CallRecorder, LLMResult, ModelTier
+from app.llm.provider import CallContext, CallRecorder, LLMQuotaError, LLMResult, ModelTier
 from app.llm.structured import Reply, RequestFailed, checked_json
 
 BASE_URL = "https://api.deepseek.com"
@@ -25,7 +26,9 @@ RETRY_DELAYS_S = (1.0, 2.0, 4.0, 8.0)
 RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
 # Reasons to finish that are DeepSeek's doing, not the model's: the reply is incomplete
 INTERRUPTED = {"insufficient_system_resource", "aborted"}
-MEANING = {401: "the DeepSeek API key is wrong", 402: "the DeepSeek balance is empty"}
+MEANING = {401: "the {} API key is wrong", 402: "the {} balance is empty"}
+# A 429 that asks for a longer wait than this is about the quota of the day, not of the minute
+LONGEST_QUOTA_WAIT_S = 90
 # Thinking is on by default. Our level maps to DeepSeek's effort (low/high/max), or turns it off.
 _EFFORT = {"low": "low", "medium": "high", "high": "max", "xhigh": "max"}
 
@@ -55,6 +58,31 @@ class _Temporary(RequestFailed):
     """Worth trying again in a moment."""
 
 
+class _RateLimited(_Temporary):
+    """The service says when to try again."""
+
+    def __init__(self, wait_s: float) -> None:
+        super().__init__("HTTP 429")
+        self.wait_s = wait_s
+
+
+def _seconds(value: str | None) -> float | None:
+    """A Retry-After header. Its other form, a date, is not used by these services."""
+    try:
+        seconds = float(value or "")
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _wrote_bad_json(response: httpx2.Response) -> bool:
+    """Groq checks JSON mode itself, and answers 400 when the model's reply is not JSON."""
+    try:
+        return bool(response.json()["error"]["code"] == "json_validate_failed")
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def _thinking_fields(level: str | None) -> dict[str, Any]:
     if level is None:
         return {}  # DeepSeek's default: thinking on, high effort
@@ -72,6 +100,7 @@ class DeepSeekProvider:
         recorder: CallRecorder,
         thinking_level: str | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        service: str = "DeepSeek",
     ) -> None:
         self._client = client
         self._models = models
@@ -79,6 +108,7 @@ class DeepSeekProvider:
         self._recorder = recorder
         self._thinking = _thinking_fields(thinking_level)
         self._sleep = sleep
+        self._service = service  # for error messages
 
     async def generate_json[T: BaseModel](
         self,
@@ -125,19 +155,24 @@ class DeepSeekProvider:
         )
 
     async def _complete(self, body: dict[str, Any]) -> Reply:
-        """The first reply that DeepSeek finishes, within the deadline."""
+        """The first reply that the service finishes, within the deadline."""
         tokens_in = tokens_out = 0  # of interrupted replies too: they are billed
         reason = ""
+        delays = iter(RETRY_DELAYS_S)
         try:
             async with asyncio.timeout(DEADLINE_S):
-                for delay in (*RETRY_DELAYS_S, None):
+                while True:
                     try:
                         reply = await self._post(body)
                     except RequestFailed as exc:
                         tokens_in += exc.tokens_in
                         tokens_out += exc.tokens_out
                         reason = exc.reason
-                        if delay is None or not isinstance(exc, _Temporary):
+                        if isinstance(exc, _RateLimited):
+                            delay: float | None = max(exc.wait_s, 1.0)  # not one of the attempts
+                        else:
+                            delay = next(delays, None) if isinstance(exc, _Temporary) else None
+                        if delay is None:
                             break
                     else:
                         return Reply(
@@ -156,10 +191,17 @@ class DeepSeekProvider:
         except httpx2.HTTPError as exc:
             raise _Temporary(type(exc).__name__) from exc
         status = response.status_code
-        if status in RETRY_STATUSES:
+        wait_s = _seconds(response.headers.get("retry-after")) if status == 429 else None
+        if wait_s is not None and wait_s > LONGEST_QUOTA_WAIT_S:
+            raise LLMQuotaError(
+                f"The {self._service} key's quota for now is used up. Try again later."
+            )
+        if wait_s is not None:
+            raise _RateLimited(wait_s)
+        if status in RETRY_STATUSES or (status == 400 and _wrote_bad_json(response)):
             raise _Temporary(f"HTTP {status}")
         if not response.is_success:
-            meaning = f": {MEANING[status]}" if status in MEANING else ""
+            meaning = f": {MEANING[status].format(self._service)}" if status in MEANING else ""
             raise RequestFailed(f"HTTP {status}{meaning}")
         try:
             completion = _Completion.model_validate_json(response.content)
