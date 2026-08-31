@@ -10,7 +10,7 @@ export function DeleteData() {
   const deleteAll = async () => {
     await api('delete', '/api/v1/me/data')
     await Promise.all(
-      ['resumes', 'projects', 'interviews'].map((key) =>
+      ['me', 'resumes', 'projects', 'interviews'].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key] }),
       ),
     )
@@ -19,7 +19,7 @@ export function DeleteData() {
 
   return (
     <div>
-      <p className="mb-4 max-w-prose">
+      <p className="mb-4 max-w-prose text-muted">
         You can delete your resumes, projects, code analyses, interviews and reports at any time.
       </p>
       <ConfirmAction

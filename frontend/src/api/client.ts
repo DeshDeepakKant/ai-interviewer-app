@@ -17,13 +17,19 @@ type ParamsOf<O> = O extends { parameters: { path: infer P extends object } }
   ? { params: P }
   : { params?: undefined }
 
+type QueryOf<O> = O extends { parameters: { query?: infer Q } }
+  ? [Q] extends [undefined]
+    ? { query?: undefined }
+    : { query?: NonNullable<Q> }
+  : { query?: undefined }
+
 type BodyOf<O> = O extends { requestBody: { content: infer C } }
   ? C extends { 'application/json': infer B }
     ? { body: B }
     : { body: FormData }
   : { body?: undefined }
 
-type Options<O> = ParamsOf<O> & BodyOf<O> & { signal?: AbortSignal }
+type Options<O> = ParamsOf<O> & QueryOf<O> & BodyOf<O> & { signal?: AbortSignal }
 
 type Success = 200 | 201 | 202 | 204
 
@@ -70,15 +76,21 @@ interface Call {
 
 interface LooseOptions {
   params?: object
+  query?: object
   body?: unknown
   signal?: AbortSignal
 }
 
 function prepare(method: Method, path: string, options: LooseOptions = {}): Call {
   const params = new Map<string, unknown>(Object.entries(options.params ?? {}))
-  const url = path.replace(/\{(\w+)\}/g, (_, name: string) =>
-    encodeURIComponent(String(params.get(name))),
+  const query = new URLSearchParams(
+    Object.entries(options.query ?? {}).flatMap(([name, value]) =>
+      value == null ? [] : [[name, String(value)]],
+    ),
   )
+  const url =
+    path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(params.get(name)))) +
+    (query.size > 0 ? `?${query}` : '')
   const init: Call['init'] = {
     method: method.toUpperCase(),
     headers: {},

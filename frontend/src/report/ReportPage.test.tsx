@@ -4,7 +4,6 @@ import type { Report, Role } from '../api/types'
 import {
   anInterviewDetail,
   aReport,
-  aReviewerInterview,
   asCandidateSees,
   aScore,
   aTurn,
@@ -24,7 +23,6 @@ function open(report: Report, role: Role = 'reviewer', routes: Record<string, un
         aTurn({ id: 'turn-2', idx: 1, role: 'candidate', text: 'Well, it backs off exponentially' }),
       ],
     }),
-    'GET /reviewer/interviews': [],
     ...routes,
   })
   return { calls, ...renderApp('/interviews/interview-1/report') }
@@ -34,10 +32,15 @@ const entry = (name: string) => screen.findByRole('article', { name })
 
 describe('report', () => {
   it('tells a reviewer whose report it is', async () => {
-    open(aReport(), 'reviewer', {
-      'GET /reviewer/interviews': [aReviewerInterview({ candidate_email: 'asha@example.com' })],
-    })
+    open(aReport(), 'reviewer')
     expect(await screen.findByText('asha@example.com')).toBeInTheDocument()
+  })
+
+  it('offers no review controls on a report the reader may not review', async () => {
+    open(asCandidateSees(aReport()), 'admin')
+    await entry('Code understanding')
+    expect(screen.queryByRole('button', { name: 'Record decision' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Give your own score/ })).not.toBeInTheDocument()
   })
 
   it('always says that a human decides', async () => {
@@ -72,6 +75,25 @@ describe('report', () => {
     expect(screen.getAllByText('Evidence not verified')).toHaveLength(1)
   })
 
+  it('sums up the scores, each linked to its evidence', async () => {
+    open(
+      aReport({
+        scores: [aScore(), aScore({ id: 's2', dimension: 'design_reasoning', flagged: true })],
+      }),
+    )
+    const overview = await screen.findByRole('list', { name: 'Scores at a glance' })
+    const links = within(overview).getAllByRole('link')
+    expect(links).toHaveLength(5)
+    for (const link of links) {
+      const heading = document.getElementById((link.getAttribute('href') ?? '').slice(1))
+      expect(link).toHaveTextContent(heading?.textContent ?? 'no heading')
+    }
+    expect(links[0]).toHaveTextContent('3 of 4')
+    expect(links[0]).not.toHaveTextContent('Check the evidence')
+    expect(links[1]).toHaveTextContent('Check the evidence for this one')
+    expect(links[2]).toHaveTextContent('Not assessed')
+  })
+
   it('lists the dimensions the interview did not cover', async () => {
     open(aReport())
     await entry('Code understanding')
@@ -101,7 +123,7 @@ describe('report', () => {
   })
 
   it('shows candidates everything in their own practice report', async () => {
-    open(aReport({ mode: 'practice' }), 'candidate')
+    open(aReport({ mode: 'practice', can_review: false }), 'candidate')
     expect(await screen.findByText('Mixed')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Signals, not scores' })).toBeInTheDocument()
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
@@ -115,6 +137,15 @@ describe('report', () => {
     expect(screen.getByRole('region', { name: 'Scores' })).not.toHaveTextContent(
       'One large first commit',
     )
+  })
+
+  it('tells reviewers, and only them, that the emails are not checked', async () => {
+    const { unmount } = open(aReport())
+    expect(await screen.findByText(/nobody has checked that they own them/)).toBeInTheDocument()
+    unmount()
+    open(aReport({ can_review: false }), 'candidate')
+    await screen.findByRole('region', { name: 'Signals, not scores' })
+    expect(screen.queryByText(/nobody has checked/)).not.toBeInTheDocument()
   })
 
   it('names the models and prompt versions', async () => {

@@ -79,7 +79,7 @@ export function AnswerInput({
 
   return (
     <form onSubmit={onFormSubmit}>
-      <label htmlFor={id} className="font-medium">
+      <label htmlFor={id} className="px-1 font-[600]">
         Your answer
       </label>
       <textarea
@@ -95,14 +95,14 @@ export function AnswerInput({
           if (!event.target.value.trim()) setSpoken(null)
         }}
         onKeyDown={onKeyDown}
-        className="mt-2 block field-sizing-content max-h-[60vh] min-h-44 w-full resize-y rounded-sm border border-edge border-l-4 border-l-pen bg-paper px-4 py-3 text-lg leading-relaxed"
+        className="mt-2 block field-sizing-content max-h-[60vh] min-h-40 w-full resize-y rounded-control border border-edge bg-field px-4 py-3 text-lg leading-relaxed text-field-ink"
       />
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button type="submit" variant="primary" busy={!canSend}>
           Send answer
         </Button>
         {voice && <RecordButton voice={recorder} disabled={blocked !== null} />}
-        <p id={`${id}-hint`} className="text-sm text-muted">
+        <p id={`${id}-hint`} className="px-2 text-sm text-muted">
           {blocked ??
             (busy ? 'You can send once the transcript is in the box.' : 'Ctrl or ⌘ + Enter also sends.')}
           {remaining < 0

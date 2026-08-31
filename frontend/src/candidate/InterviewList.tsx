@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { interviewsQuery } from '../api/queries'
 import type { Interview } from '../api/types'
+import { buttonClass } from '../components/Button'
+import { Chip } from '../components/Chip'
 import { LoadError, Loading } from '../components/Feedback'
 import { formatDateTime, MODE_LABELS, STATUS_LABELS } from '../lib/format'
 
@@ -13,6 +15,14 @@ const LINKS: Record<Interview['status'], { text: string; path: string }> = {
   failed: { text: 'See what happened', path: '' },
 }
 
+const TONES = {
+  created: 'plain',
+  active: 'yours',
+  scoring: 'plain',
+  done: 'plain',
+  failed: 'danger',
+} as const satisfies Record<Interview['status'], string>
+
 export function InterviewList() {
   const interviews = useQuery(interviewsQuery)
   if (interviews.isPending) return <Loading>Loading your interviews</Loading>
@@ -23,25 +33,27 @@ export function InterviewList() {
     return <p className="text-muted">None yet. Your interviews and their reports will be here.</p>
   }
   return (
-    <ul className="divide-y divide-rule border-y border-rule">
+    <ul className="divide-y divide-rule">
       {interviews.data.map((interview) => {
         const link = LINKS[interview.status]
         const name = interview.project_names.join(', ')
         return (
           <li
             key={interview.id}
-            className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-3"
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-4 first:pt-0 last:pb-0"
           >
             <div className="min-w-0">
-              <p className="font-medium">{name}</p>
-              <p className="text-sm text-muted">
-                {MODE_LABELS[interview.mode]}, {formatDateTime(interview.created_at)}.{' '}
-                {STATUS_LABELS[interview.status]}.
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-[550]">{name}</span>
+                <Chip tone={TONES[interview.status]}>{STATUS_LABELS[interview.status]}</Chip>
+              </p>
+              <p className="mt-0.5 text-sm text-muted">
+                {MODE_LABELS[interview.mode]}, {formatDateTime(interview.created_at)}
               </p>
             </div>
             <Link
               to={`/interviews/${interview.id}${link.path}`}
-              className="text-pen underline underline-offset-4 hover:text-pen-strong"
+              className={buttonClass(interview.status === 'active' ? 'primary' : 'secondary')}
             >
               {link.text}
               <span className="sr-only">: {name}</span>

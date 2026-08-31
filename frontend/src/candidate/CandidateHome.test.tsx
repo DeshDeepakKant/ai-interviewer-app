@@ -119,6 +119,17 @@ describe('projects', () => {
     expect(screen.getByText('Authored share').nextSibling).toHaveTextContent('83%')
   })
 
+  it.each([
+    { chunks_indexed: 3000, note: /75% of its code was read/ },
+    { chunks_indexed: 4000, note: null },
+  ])('says so when only part of a repository was read: %o', async ({ chunks_indexed, note }) => {
+    const repo = aRepo({ status: 'done', stats: { chunks_total: 4000, chunks_indexed } })
+    open({ 'GET /projects': [aProject({ repo })] })
+    const project = await screen.findByRole('article', { name: 'Job queue' })
+    if (note) expect(project).toHaveTextContent(note)
+    else expect(project).not.toHaveTextContent('of its code was read')
+  })
+
   it('shows why an analysis failed and runs it again on request', async () => {
     const { user, calls } = open({
       'GET /projects': [aProject({ repo: aRepo({ status: 'failed', error: 'Repo is private.' }) })],
@@ -257,6 +268,22 @@ describe('past interviews and data', () => {
     await user.click(screen.getByRole('button', { name: 'Delete my data' }))
     await user.click(screen.getByRole('button', { name: 'Delete everything' }))
     expect(await screen.findByText('Your data has been deleted.')).toBeInTheDocument()
+  })
+
+  it('stops showing the commit emails it deleted', async () => {
+    let emails = ['asha@old.example']
+    const { user } = open({
+      'GET /auth/me': () => aUser({ git_emails: emails }),
+      'DELETE /me/data': () => {
+        emails = []
+        return noContent()
+      },
+    })
+    expect(await screen.findByText('asha@old.example')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Delete my data' }))
+    await user.click(screen.getByRole('button', { name: 'Delete everything' }))
+    await screen.findByText('Your data has been deleted.')
+    expect(screen.queryByText('asha@old.example')).not.toBeInTheDocument()
   })
 
   it('keeps the confirmation open and says why when deleting fails', async () => {

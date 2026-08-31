@@ -5,7 +5,7 @@ export function SignalList({ signals }: { signals: Signal[] }) {
     <ul className="space-y-4">
       {signals.map((signal, index) => (
         <li key={`${signal.kind}-${index}`}>
-          <p className="font-medium">{signal.title}</p>
+          <p className="font-[550]">{signal.title}</p>
           <p className="max-w-prose text-muted">{signal.explanation}</p>
         </li>
       ))}

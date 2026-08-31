@@ -14,25 +14,30 @@ export function CandidateHome() {
           Link the code behind your projects, let it be read, then talk about it.
         </p>
       </PageHeader>
-      <Section title="Resume" note="Optional. Projects and claims are read from it.">
-        <ResumeUpload />
-      </Section>
-      <Section
-        title="Your commit emails"
-        note="Used to find which code you wrote, so you are asked about your own work. Never scored."
-      >
-        <GitEmails />
-      </Section>
-      <Section title="Projects" note="The code is read, never run.">
-        <ProjectList />
-      </Section>
-      <Section title="Start an interview">
-        <StartInterview />
-      </Section>
-      <Section title="Past interviews">
-        <InterviewList />
-      </Section>
-      <Section title="Your data">
+      <StartInterview />
+      <div className="grid gap-x-8 gap-y-8 pt-8 lg:grid-cols-[18.5rem_minmax(0,1fr)]">
+        <div className="space-y-10">
+          <Section on="ground" title="Resume" note="Optional. Projects and claims are read from it.">
+            <ResumeUpload />
+          </Section>
+          <Section
+            on="ground"
+            title="Your commit emails"
+            note="Used to find which code you wrote, so you are asked about your own work. Never scored."
+          >
+            <GitEmails />
+          </Section>
+        </div>
+        <div className="min-w-0 space-y-6">
+          <Section title="Projects" note="The code is read, never run.">
+            <ProjectList />
+          </Section>
+          <Section title="Past interviews">
+            <InterviewList />
+          </Section>
+        </div>
+      </div>
+      <Section on="ground" title="Your data" className="pt-12">
         <DeleteData />
       </Section>
     </>

@@ -33,7 +33,7 @@ export function DecisionForm({ report }: { report: Report }) {
 
   return (
     <div>
-      <p role="status" className={report.decision ? 'text-lg text-pen' : 'text-muted'}>
+      <p role="status" className={report.decision ? 'text-lg font-[600]' : 'text-muted'}>
         {report.decision
           ? `${decisionLabel(report.decision)}${report.decided_by ? ` by ${report.decided_by}` : ''}`
           : 'No decision yet.'}
@@ -41,13 +41,13 @@ export function DecisionForm({ report }: { report: Report }) {
       <form onSubmit={onSubmit} className="mt-4">
         <fieldset>
           <legend className="sr-only">Decision</legend>
-          <div className="flex flex-wrap gap-x-8 gap-y-3">
+          <div className="space-y-2">
             {DECISIONS.map(({ value, title }) => (
-              <label key={value} className="flex items-center gap-2">
+              <label key={value} className="option font-[550]">
                 <input
                   type="radio"
                   name="decision"
-                  className="size-4 accent-pen"
+                  className="size-4 translate-y-0.5 accent-[var(--act)]"
                   value={value}
                   checked={choice === value}
                   onChange={() => setChoice(value)}
@@ -58,7 +58,7 @@ export function DecisionForm({ report }: { report: Report }) {
           </div>
         </fieldset>
         <ErrorText error={problem ?? save.error} />
-        <Button type="submit" variant="primary" className="mt-4" busy={save.isPending}>
+        <Button type="submit" variant="primary" className="mt-4 w-full" busy={save.isPending}>
           {report.decision ? 'Change decision' : 'Record decision'}
         </Button>
       </form>

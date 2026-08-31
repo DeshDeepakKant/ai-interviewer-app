@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout */
+        post: operations["logout_api_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/me": {
         parameters: {
             query?: never;
@@ -100,7 +117,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Interviews */
+        /**
+         * List Interviews
+         * @description The latest 100. Building a list of thousands would hold up everybody's requests.
+         */
         get: operations["list_interviews_api_v1_interviews_get"];
         put?: never;
         /** Create Interview */
@@ -156,6 +176,26 @@ export interface paths {
         get: operations["get_report_api_v1_interviews__interview_id__report_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/interviews/{interview_id}/score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Score Again
+         * @description Repeat a scoring that failed. If it is under way or done already, nothing changes.
+         */
+        post: operations["score_again_api_v1_interviews__interview_id__score_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -345,7 +385,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Reviewer Interviews */
+        /**
+         * List Reviewer Interviews
+         * @description Newest first. For the next page, pass the last id of this one as `before`.
+         */
         get: operations["list_reviewer_interviews_api_v1_reviewer_interviews_get"];
         put?: never;
         post?: never;
@@ -465,6 +508,8 @@ export interface components {
         };
         /** ConfigOut */
         ConfigOut: {
+            /** Data Sent To */
+            data_sent_to: string[];
             /** Demo Mode */
             demo_mode: boolean;
             /** Voice Enabled */
@@ -718,6 +763,10 @@ export interface components {
          *     `scores` leaves out any dimension the interview did not cover.
          */
         ReportOut: {
+            /** Can Review */
+            can_review: boolean;
+            /** Candidate Email */
+            candidate_email: string | null;
             /** Decided By */
             decided_by: string | null;
             /** Decision */
@@ -965,6 +1014,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TokensOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_v1_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -1249,6 +1329,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    score_again_api_v1_interviews__interview_id__score_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewOut"];
                 };
             };
             /** @description Validation Error */
@@ -1651,7 +1762,10 @@ export interface operations {
     };
     list_reviewer_interviews_api_v1_reviewer_interviews_get: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1665,6 +1779,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewerInterviewOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

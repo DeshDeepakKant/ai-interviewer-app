@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { InterviewDetail } from '../api/types'
 import { FakeSocket } from '../test/fakeSocket'
 import { anInterviewDetail, aProject, aQuestion, aUser } from '../test/fixtures'
-import { callsTo, mockApi } from '../test/mockApi'
+import { callsTo, failure, mockApi } from '../test/mockApi'
 import { renderApp } from '../test/renderApp'
 
 const GET = 'GET /interviews/interview-1'
@@ -219,6 +219,14 @@ describe('interview page', () => {
     )
   })
 
+  it('leads back to the projects when there is no such interview', async () => {
+    mockApi({ 'GET /auth/me': aUser(), [GET]: failure(404, 'No such interview') })
+    renderApp('/interviews/interview-1')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No such interview')
+    expect(screen.getByRole('link', { name: 'Back to my projects' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+  })
+
   it('says why an interview failed', async () => {
     mockApi({
       'GET /auth/me': aUser(),
@@ -228,6 +236,23 @@ describe('interview page', () => {
     renderApp('/interviews/interview-1')
     expect(await screen.findByText('This interview could not be scored.')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('The scorer gave no valid output.')
+  })
+
+  it('can score a failed interview again', async () => {
+    let stored = anInterviewDetail({ status: 'failed', error: 'The AI budget is used up.' })
+    const calls = mockApi({
+      'GET /auth/me': aUser(),
+      'GET /projects': [],
+      [GET]: () => stored,
+      'POST /interviews/interview-1/score': () => {
+        stored = { ...stored, status: 'scoring', error: null }
+        return stored
+      },
+    })
+    const { user } = renderApp('/interviews/interview-1')
+    await user.click(await screen.findByRole('button', { name: 'Score it again' }))
+    expect(await screen.findByText(/Scoring your answers/)).toBeInTheDocument()
+    expect(callsTo(calls, 'POST /interviews/interview-1/score')).toHaveLength(1)
   })
 
   it('renders untrusted text as text', async () => {
