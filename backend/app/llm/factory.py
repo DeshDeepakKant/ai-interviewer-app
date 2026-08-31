@@ -8,7 +8,10 @@ from app.llm.deepseek import (
 )
 from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeEmbeddingProvider, FakeLLMProvider
+from app.llm.fallback import FallbackProvider
 from app.llm.gemini import (
+    QUOTA_WAITS,
+    REQUEST_TIMEOUT_MS,
     GeminiClient,
     GeminiEmbeddingProvider,
     GeminiProvider,
@@ -34,15 +37,44 @@ def _require_prices(settings: Settings, *models: str) -> None:
         )
 
 
-def _gemini(settings: Settings) -> GeminiClient:
+# With a backup to turn to, a slow or failing request is given up on sooner: an interview step is
+# cut off after 290 s
+BACKED_ATTEMPTS = 2
+BACKED_TIMEOUT_MS = 60_000
+
+
+def _gemini(
+    settings: Settings, attempts: int = 5, timeout_ms: int = REQUEST_TIMEOUT_MS
+) -> GeminiClient:
     """Every key in GEMINI_API_KEY, used in turn so that one key's free quota is not the limit."""
     keys = split_keys(settings.gemini_api_key.get_secret_value())
     if not keys:
         raise LLMConfigError("GEMINI_API_KEY must hold at least one key")
-    return KeyRing([create_client(key) for key in keys])
+    return KeyRing([create_client(key, attempts=attempts, timeout_ms=timeout_ms) for key in keys])
 
 
 def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
+    """LLM_PROVIDER, backed up by those in LLM_BACKUPS."""
+    if settings.llm_provider == "fake" or not settings.llm_backups:
+        return _build_one(settings, recorder)
+    backups = [
+        settings.model_copy(
+            update={
+                "llm_provider": name,
+                "llm_model_fast": models.fast,
+                "llm_model_strong": models.strong,
+            }
+        )
+        for name, models in settings.llm_backups.items()
+        if name != settings.llm_provider
+    ]
+    return FallbackProvider(
+        [_build_one(settings, recorder, backed=bool(backups))]
+        + [_build_one(each, recorder) for each in backups]
+    )
+
+
+def _build_one(settings: Settings, recorder: CallRecorder, backed: bool = False) -> LLMProvider:
     if settings.llm_provider == "fake":
         return FakeLLMProvider(DEMO_REPLIES, recorder)
     if settings.llm_provider == "deepseek":
@@ -68,11 +100,13 @@ def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
     )
     _require_prices(settings, settings.llm_model_fast, settings.llm_model_strong)
     return GeminiProvider(
-        _gemini(settings),
+        _gemini(settings, BACKED_ATTEMPTS, BACKED_TIMEOUT_MS) if backed else _gemini(settings),
         {"fast": settings.llm_model_fast, "strong": settings.llm_model_strong},
         settings.llm_prices,
         recorder,
         settings.llm_thinking_level,
+        # Waiting for Gemini's quota is pointless when another service can answer now
+        quota_waits=0 if backed else QUOTA_WAITS,
     )
 
 

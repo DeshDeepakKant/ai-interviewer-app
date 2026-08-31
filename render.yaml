@@ -46,18 +46,20 @@ services:
 
       # Blank is the demo mode, with canned replies. "groq" needs the keys of Groq and Gemini.
       - key: LLM_PROVIDER
-        sync: false
+        value: gemini
+      - key: LLM_BACKUPS  # asked in this order when Gemini cannot answer
+        value: '{"groq": {"fast": "openai/gpt-oss-20b", "strong": "openai/gpt-oss-120b"}}'
       - key: GROQ_API_KEY
         sync: false
       - key: DEEPSEEK_API_KEY  # only for LLM_PROVIDER=deepseek, with its models below
         sync: false
-      - key: GEMINI_API_KEY  # for embeddings, which Groq does not have; comma-separate several
+      - key: GEMINI_API_KEY  # several keys, comma-separated, are used in turn
         sync: false
       - key: LLM_MODEL_FAST
-        value: openai/gpt-oss-20b
+        value: gemini-3.5-flash-lite
       - key: LLM_MODEL_STRONG
-        value: openai/gpt-oss-120b
-      - key: LLM_THINKING_LEVEL  # Groq ignores it
+        value: gemini-3.6-flash
+      - key: LLM_THINKING_LEVEL
         value: low
       - key: EMBED_MODEL
         value: gemini-embedding-2

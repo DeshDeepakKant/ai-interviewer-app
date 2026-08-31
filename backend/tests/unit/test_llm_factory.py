@@ -7,6 +7,7 @@ from app.core.config import Settings
 from app.llm.deepseek import DeepSeekProvider
 from app.llm.factory import build_embeddings, build_llm
 from app.llm.fake import FakeEmbeddingProvider, FakeLLMProvider
+from app.llm.fallback import FallbackProvider
 from app.llm.gemini import GeminiEmbeddingProvider, GeminiProvider
 from app.llm.provider import CallRecord, LLMConfigError
 
@@ -117,3 +118,33 @@ def test_the_fake_provider_needs_no_prices(make_settings: Callable[..., Settings
     settings = make_settings(llm_provider="fake", llm_prices={})
     build_llm(settings, Recorder())
     build_embeddings(settings, Recorder())
+
+
+def test_backups_are_built_with_their_own_models_behind_the_provider(
+    make_settings: Callable[..., Settings],
+) -> None:
+    settings = make_settings(
+        llm_provider="gemini",
+        llm_backups={"groq": {"fast": "a-model", "strong": "another-model"}},
+        groq_api_key="their-key",
+        **KEYS,
+    )
+    llm = build_llm(settings, Recorder())
+    assert isinstance(llm, FallbackProvider)
+    first, backup = *llm._first, llm._last
+    assert isinstance(first, GeminiProvider)
+    assert first._quota_waits == 0  # the backup answers instead of waiting
+    assert isinstance(backup, DeepSeekProvider)
+    assert backup._service == "Groq"
+
+
+def test_a_backup_without_its_key_is_reported_at_start(
+    make_settings: Callable[..., Settings],
+) -> None:
+    settings = make_settings(
+        llm_provider="gemini",
+        llm_backups={"groq": {"fast": "a-model", "strong": "another-model"}},
+        **KEYS,
+    )
+    with pytest.raises(LLMConfigError, match="GROQ_API_KEY"):
+        build_llm(settings, Recorder())
