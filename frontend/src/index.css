@@ -2,88 +2,59 @@
 
 /*
  * Colour has meaning here:
- *   sheet    what was read or written down: projects, questions, reports
+ *   sheet    a panel: projects, questions, reports
  *   select   evidence: a file and line range, or the words a score rests on. It looks like
  *            selected lines in an editor, the way one person shows another a piece of code
  *   pen      a person's part: answers, overrides, decisions, and anything you can press
- *   act      the one block on a screen where the reader does something
- *   press    the main button
+ *   press    the main button. One per screen
  *   caution  needs a second look
  *
- * .sheet and .act below give some of these new values for what is inside them, so a button or a
- * field needs no variant for the surface it is on.
+ * The theme follows the system unless `data-theme` on the root element says otherwise.
  */
 :root {
   color-scheme: light dark;
 
-  --ground: #e8edea;
-  --sheet: #ffffff;
-  --raised: #eff3f1;
-  --soft: #ffffff;
-  --ink: #0f1c15;
-  --muted: #50605a;
-  --rule: #dae2dd;
-  --edge: #7c8b84;
-  --select: #c9f1d7;
-  --select-ink: #0b4a2b;
-  --select-bar: #1c8f56;
-  --pen: #1d3fce;
-  --pen-strong: #152e9c;
-  --pen-wash: #eaeefc;
-  --act: #1d3fce;
-  --press: #1d3fce;
-  --press-strong: #152e9c;
+  --ground: light-dark(#f4f5f7, #0f1217);
+  --sheet: light-dark(#ffffff, #171b21);
+  --raised: light-dark(#f1f3f6, #20262e);
+  --soft: light-dark(#ffffff, #20262e);
+  --ink: light-dark(#151a22, #e8ebf0);
+  --muted: light-dark(#5a6473, #9aa5b4);
+  --rule: light-dark(#e1e5ea, #2a313b);
+  --edge: light-dark(#808b9a, #6f7b8b);
+  --select: light-dark(#d8f3e1, #143a28);
+  --select-ink: light-dark(#0b4a2b, #b2f1cb);
+  --select-bar: light-dark(#1c8f56, #3ccb7f);
+  --pen: light-dark(#2547d0, #9db0ff);
+  --pen-strong: light-dark(#1a349f, #c3ceff);
+  --pen-wash: light-dark(#ebeffd, #1c2546);
+  --press: light-dark(#2547d0, #3c5fe6);
+  --press-strong: light-dark(#1a349f, #4a69e8);
   --on-press: #ffffff;
-  --focus: #1d3fce;
-  --field: #ffffff;
-  --field-ink: #0f1c15;
-  --field-muted: #5c6b64;
-  --caution: #834700;
-  --caution-wash: #ffefcf;
-  --danger: #a81c1c;
-  --danger-wash: #fce9e7;
-  --on-danger: #ffffff;
+  --focus: light-dark(#2547d0, #9db0ff);
+  --field: light-dark(#ffffff, #11151a);
+  --field-ink: var(--ink);
+  --field-muted: light-dark(#667081, #8e99a8);
+  --caution: light-dark(#7f4600, #f2c27c);
+  --caution-wash: light-dark(#fff1d6, #35290f);
+  --danger: light-dark(#a81c1c, #ffaea6);
+  --danger-wash: light-dark(#fce9e7, #3d1a17);
+  --on-danger: light-dark(#ffffff, #3d0b0b);
 
-  --sheet-radius: 1rem;
-  --pad: 1.25rem;
+  --pad: 1.125rem;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 @media (width >= 40rem) {
   :root {
-    --sheet-radius: 1.25rem;
-    --pad: 2rem;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #0b100d;
-    --sheet: #151c18;
-    --raised: #1f2924;
-    --soft: #1f2924;
-    --ink: #e7efea;
-    --muted: #9caca3;
-    --rule: #28332d;
-    --edge: #73837a;
-    --select: #133c28;
-    --select-ink: #b2f1cb;
-    --select-bar: #3ccb7f;
-    --pen: #a3b5ff;
-    --pen-strong: #c5d0ff;
-    --pen-wash: #1b254a;
-    --act: #2443cf;
-    --press: #a3b5ff;
-    --press-strong: #c5d0ff;
-    --on-press: #0b1546;
-    --focus: #a3b5ff;
-    --field: #0f1512;
-    --field-ink: #e7efea;
-    --field-muted: #9caca3;
-    --caution: #f2c27c;
-    --caution-wash: #33270f;
-    --danger: #ffaea6;
-    --danger-wash: #3d1a17;
-    --on-danger: #3d0b0b;
+    --pad: 1.5rem;
   }
 }
 
@@ -117,9 +88,9 @@
 
   --radius-*: initial;
   --radius-chip: 0.375rem;
-  --radius-control: 0.625rem;
-  --radius-inset: 0.75rem;
-  --radius-sheet: var(--sheet-radius);
+  --radius-control: 0.5rem;
+  --radius-inset: 0.625rem;
+  --radius-sheet: 0.875rem;
   --radius-full: 9999px;
 
   --font-sans: 'Mona Sans Variable', ui-sans-serif, system-ui, sans-serif;
@@ -129,15 +100,16 @@
 @layer base {
   body {
     @apply bg-ground font-sans text-ink antialiased;
-    line-height: 1.5;
+    font-size: 0.9375rem;
+    line-height: 1.55;
   }
 
   h1,
   h2,
   h3 {
-    font-stretch: 112%;
-    font-weight: 650;
-    letter-spacing: -0.015em;
+    font-weight: 620;
+    letter-spacing: -0.012em;
+    overflow-wrap: anywhere;
     text-wrap: balance;
   }
 
@@ -198,25 +170,8 @@
   .sheet {
     --soft: var(--raised);
     background: var(--sheet);
-    border-radius: var(--sheet-radius);
-  }
-
-  .act {
-    --soft: rgb(255 255 255 / 0.12);
-    --raised: rgb(255 255 255 / 0.12);
-    --ink: #ffffff;
-    --muted: #dfe6ff;
-    --rule: rgb(255 255 255 / 0.24);
-    --edge: rgb(255 255 255 / 0.6);
-    --pen: #ffffff;
-    --pen-strong: #e2e8ff;
-    --press: #0a1440;
-    --press-strong: #050b28;
-    --on-press: #ffffff;
-    --focus: #ffffff;
-    background: var(--act);
-    color: var(--ink);
-    border-radius: var(--sheet-radius);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-sheet, 0.875rem);
   }
 
   /* A file and line range */
@@ -295,12 +250,6 @@
     background: var(--pen-wash);
   }
 
-  /* The turn a "Find in transcript" link leads to */
-  .turn:target .answer {
-    background: var(--select);
-    box-shadow: inset 3px 0 var(--select-bar);
-  }
-
   /* A checkbox or radio button as a tile. Chosen ones turn into a sheet */
   .option {
     display: flex;
@@ -308,9 +257,16 @@
     gap: 0.75rem;
     padding: 0.75rem 0.875rem;
     border-radius: var(--radius-inset, 0.75rem);
-    background: var(--soft);
+    border: 1px solid var(--rule);
+    background: var(--field);
     cursor: pointer;
-    transition: background-color 120ms;
+    transition:
+      background-color 120ms,
+      border-color 120ms;
+  }
+
+  .option:hover {
+    border-color: var(--edge);
   }
 
   .option:has(:disabled) {
@@ -326,11 +282,17 @@
     outline: none;
   }
 
-  .act .option:has(:checked) {
-    --ink: var(--field-ink);
-    --muted: var(--field-muted);
-    background: var(--field);
-    color: var(--ink);
+  .option:has(:checked) {
+    border-color: var(--pen);
+    background: var(--pen-wash);
+  }
+
+  .option:has(:disabled) {
+    opacity: 0.65;
+  }
+
+  .option input {
+    accent-color: var(--press);
   }
 
   .code-line {
@@ -346,6 +308,25 @@
     .code-line {
       font-size: 0.9375rem;
     }
+  }
+}
+
+/* A report on paper: no navigation, no buttons, plain white */
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+
+  body {
+    background: #ffffff;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .sheet {
+    break-inside: avoid;
   }
 }
 

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 
 from app.api import interviews
+from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeLLMProvider
 from app.llm.provider import LLMBudgetError, LLMError, LLMQuotaError
 from tests.support.replies import GOOD_ANSWER, interview_replies
@@ -24,7 +25,9 @@ def create(client: TestClient, headers: Headers, seeded: Seeded, **body: Any) ->
     payload = {"project_ids": [str(seeded.project_id)], "time_limit_s": 900} | body
     response = client.post(INTERVIEWS, json=payload, headers=headers)
     assert response.status_code == 201, response.text
-    interview_id: str = response.json()["id"]
+    created = response.json()
+    assert (created["questions_answered"], created["overall"]) == (0, None)
+    interview_id: str = created["id"]
     return interview_id
 
 
@@ -70,17 +73,34 @@ def test_a_full_text_interview_over_websocket(
     assert len(questions) == 5
     assert all(question["citations"] for question in questions)
     assert "expected_points" not in questions[0]
+    assert [(question["focus"], question["followup"]) for question in questions] == [
+        ("claim_substantiation", False),
+        ("claim_substantiation", True),
+        ("code_understanding", False),
+        ("design_reasoning", False),
+        ("debugging_and_testing", False),
+    ]
     assert last["report_url"] == f"{INTERVIEWS}/{interview_id}/report"
 
     detail = client.get(f"{INTERVIEWS}/{interview_id}", headers=headers).json()
     assert detail["status"] == "scoring"
     assert (detail["topics_covered"], detail["topics_total"]) == (3, 3)
     assert len(detail["turns"]) == 10
+    assert [turn["focus"] for turn in detail["turns"][:2]] == ["claim_substantiation", None]
     assert not {"expected_points", "followup_json"} & set(detail["turns"][0])
+    assert (detail["questions_answered"], detail["overall"], detail["areas_assessed"]) == (
+        5,
+        None,
+        0,
+    )
 
     run_jobs()
-    assert client.get(f"{INTERVIEWS}/{interview_id}", headers=headers).json()["status"] == "done"
-    assert client.get(last["report_url"], headers=headers).status_code == 200
+    [listed] = client.get(INTERVIEWS, headers=headers).json()
+    assert (listed["status"], listed["questions_answered"]) == ("done", 5)
+    report = client.get(last["report_url"], headers=headers).json()
+    assert listed["overall"] == report["overall"] is not None
+    assert listed["areas_assessed"] == len(report["scores"]) > 0
+    assert len(report["questions"]) == 5
 
 
 def test_reconnecting_repeats_the_current_question(
@@ -117,6 +137,28 @@ def test_practice_mode_gives_feedback_after_each_answer(
     }
 
 
+def test_asking_what_a_question_means_gives_no_feedback(
+    client: TestClient, sign_in: SignIn, seed: Seed, use_llm: UseLLM
+) -> None:
+    headers = sign_in()
+    interview_id = create(client, headers, seed(), mode="practice")
+    use_llm(FakeLLMProvider(DEMO_REPLIES))
+    with connect(client, interview_id) as ws:
+        authenticate(ws, headers)
+        question = receive_until(ws, "question")[-1]
+        answer(ws, question, "Sorry, can you repeat the question?")
+        messages = receive_until(ws, "question")
+        assert [message["type"] for message in messages] == ["status", "question"]
+        repeated = messages[-1]
+        assert repeated["text"] == f"In other words: {question['text']}"
+        assert (repeated["focus"], repeated["followup"]) == (question["focus"], True)
+
+        answer(ws, repeated, "I don't know, next question please")
+        feedback, *_ = receive_until(ws, "question")
+        assert (feedback["type"], feedback["covered_points"]) == ("feedback", [])
+        assert feedback["missing_points"]
+
+
 def test_ending_early_goes_to_scoring(
     client: TestClient, sign_in: SignIn, seed: Seed, run_jobs: Callable[..., None]
 ) -> None:
@@ -136,6 +178,7 @@ def test_ending_early_goes_to_scoring(
         report = client.get(f"{INTERVIEWS}/{interview_id}/report", headers=headers).json()
         assert report["scores"] == []
         assert "nothing to assess" in report["summary"]
+        assert len(report["not_assessed"]) == 5
 
 
 def test_bad_messages_do_not_end_the_interview(

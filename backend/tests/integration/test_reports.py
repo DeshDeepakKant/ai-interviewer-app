@@ -1,21 +1,33 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import TextCipher
-from app.db.models import CodeChunk, EvalLabel, Interview, Project, Resume, Turn, User
+from app.db.models import (
+    CodeChunk,
+    EvalLabel,
+    Interview,
+    Project,
+    Report,
+    Resume,
+    Turn,
+    User,
+)
+from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeLLMProvider
 from app.runtime import Runtime
 from app.services.scoring import score_interview
 from tests.support.replies import GOOD_ANSWER, interview_replies, rubric, score
-from tests.support.seed import Seeded
+from tests.support.seed import Seeded, seed_project
+from tests.support.talks import EXPECTED, question, reply, talk
 
 Headers = dict[str, str]
 SignIn = Callable[..., Headers]
@@ -100,6 +112,10 @@ def test_spoken_answers_are_marked_and_unclear_speech_is_a_signal(
     assert [signal["kind"] for signal in report["signals"]] == signals
 
 
+def by_dimension(report: dict[str, Any]) -> dict[str, Any]:
+    return {item["dimension"]: item for item in report["scores"]}
+
+
 def test_scores_carry_a_verbatim_quote_and_real_code(
     client: TestClient, sign_in: SignIn, finish_interview: Finish, run_jobs: RunJobs
 ) -> None:
@@ -107,7 +123,7 @@ def test_scores_carry_a_verbatim_quote_and_real_code(
     interview_id, turn_id = finish_interview(headers)
     run_jobs(replies={"rubric_score": [rubric(score(turn_id))]})
 
-    [item] = get_report(client, interview_id, headers)["scores"]
+    item = by_dimension(get_report(client, interview_id, headers))["code_understanding"]
     assert item["quote"] in GOOD_ANSWER
     assert item["code_ref"] == "app/cache.py:1-3"
     assert (item["flagged"], item["confidence"]) == (False, 0.8)
@@ -120,7 +136,7 @@ def test_unverifiable_evidence_is_repaired_once(
     interview_id, turn_id = finish_interview(headers)
     invented = rubric(score(turn_id, quote="I invented consistent hashing"))
     run_jobs(replies={"rubric_score": [invented, rubric(score(turn_id))]})
-    [item] = get_report(client, interview_id, headers)["scores"]
+    item = by_dimension(get_report(client, interview_id, headers))["code_understanding"]
     assert item["flagged"] is False
 
 
@@ -144,7 +160,8 @@ def test_evidence_that_stays_unverifiable_is_flagged_with_zero_confidence(
     interview_id, turn_id = finish_interview(headers)
     good = score(turn_id, "design_reasoning")
     run_jobs(replies={"rubric_score": [rubric(score(turn_id, **fault), good)]})
-    bad_item, good_item = get_report(client, interview_id, headers)["scores"]
+    scores = by_dimension(get_report(client, interview_id, headers))
+    bad_item, good_item = scores["code_understanding"], scores["design_reasoning"]
     assert (bad_item["flagged"], bad_item["confidence"]) == (True, 0.0)
     assert (good_item["flagged"], good_item["confidence"]) == (False, 0.8)
 
@@ -157,7 +174,7 @@ def test_a_discarded_duplicate_does_not_flag_the_score_that_is_kept(
     kept = score(turn_id, "design_reasoning")
     worse = score(turn_id, "design_reasoning", code_ref="made/up.py:1-2") | {"confidence": 0.1}
     run_jobs(replies={"rubric_score": [rubric(worse, kept)]})
-    [item] = get_report(client, interview_id, headers)["scores"]
+    item = by_dimension(get_report(client, interview_id, headers))["design_reasoning"]
     assert (item["flagged"], item["confidence"]) == (False, 0.8)
 
 
@@ -419,3 +436,309 @@ def test_the_reviewers_list_refuses_nonsense(
     reviewer = sign_in("meera@example.com", role="reviewer")
     response = client.get("/api/v1/reviewer/interviews", params=params, headers=reviewer)
     assert response.status_code == 422
+
+
+# --- what a report explains. These interviews are written straight to the database.
+
+STARTED = datetime(2026, 7, 1, 14, 0, tzinfo=UTC)
+
+
+async def held(
+    session: AsyncSession, *turns: Turn, mode: str = "interview", minutes: int = 10
+) -> str:
+    """A finished interview of asha@example.com about one analysed project."""
+    user = (await session.scalars(select(User).where(User.email == "asha@example.com"))).one()
+    seeded = await seed_project(session, user.email)
+    interview = Interview(
+        candidate_id=user.id,
+        mode=mode,
+        status="scoring",
+        time_limit_s=900,
+        token_budget=1,
+        project_ids=[seeded.project_id],
+        project_names=["DocChat"],
+        started_at=STARTED,
+        ended_at=STARTED + timedelta(minutes=minutes),
+    )
+    interview.turns = talk(*turns)
+    session.add(interview)
+    await session.commit()
+    return str(interview.id)
+
+
+async def graded(runtime: Runtime, interview_id: str, *replies: dict[str, Any]) -> FakeLLMProvider:
+    llm = FakeLLMProvider({"rubric_score": list(replies)})
+    await score_interview(replace(runtime, llm=llm), UUID(interview_id))
+    return llm
+
+
+async def test_a_report_explains_itself_to_both_readers(
+    client: TestClient, sign_in: SignIn, runtime: Runtime, session: AsyncSession
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    reviewer = await asyncio.to_thread(sign_in, "meera@example.com", role="reviewer")
+    answer = reply("clarify", "What do you mean?"), reply(depth=3, reason="Names the lookup.")
+    turns = [question("code_understanding"), answer[0], question("code_understanding"), answer[1]]
+    turns += [question("debugging_and_testing")]
+    interview_id = await held(session, *turns)
+    said, asked = str(answer[1].id), str(turns[0].id)
+    await graded(
+        runtime,
+        interview_id,
+        rubric(
+            score(said),
+            headline="Knows how the cache is read.",
+            strengths=[{"text": "Explained the lookup order.", "turn_id": said}],
+            improvements=[{"text": "Say what happens when Redis is down.", "turn_id": asked}],
+            next_questions=["What happens when Redis is down?"],
+            not_assessed=[
+                {"dimension": "code_understanding", "reason": "Contradicts the score."},
+                {"dimension": "design_reasoning", "reason": "No question asked for a reason."},
+            ],
+        ),
+    )
+
+    for report in (
+        (full := get_report(client, interview_id, reviewer)),
+        (limited := get_report(client, interview_id, headers)),
+    ):
+        assert report["headline"] == "Knows how the cache is read."
+        assert report["strengths"] == [{"text": "Explained the lookup order.", "turn_id": said}]
+        assert report["improvements"][0]["turn_id"] is None  # that id was a question's
+        assert report["overall"] == 3.0
+        assert (report["project_names"], report["time_limit_s"]) == (["DocChat"], 900)
+        assert report["duration_s"] == 600
+        assert datetime.fromisoformat(report["started_at"]) == STARTED
+        assert (report["questions_asked"], report["questions_answered"]) == (2, 1)
+        assert [item["dimension"] for item in report["not_assessed"]] == [
+            "design_reasoning",
+            "tradeoffs_and_limitations",
+            "debugging_and_testing",
+            "claim_substantiation",
+        ]
+        assert report["not_assessed"][0]["reason"] == "No question asked for a reason."
+        assert [item["outcome"] for item in report["questions"]] == [
+            "clarified",
+            "answered",
+            "unanswered",
+        ]
+        assert report["questions"][1]["comment"] == "Names the lookup."
+        assert report["questions"][1]["missing_points"] == ["why"]
+        assert EXPECTED not in str(report)
+    assert full["next_questions"] == ["What happens when Redis is down?"]
+    assert limited["next_questions"] is None
+
+
+def test_the_engine_and_the_report_agree_on_what_an_answer_is(
+    client: TestClient,
+    sign_in: SignIn,
+    seed: Callable[..., Seeded],
+    use_llm: Callable[..., None],
+    run_jobs: RunJobs,
+) -> None:
+    headers = sign_in()
+    use_llm(FakeLLMProvider(DEMO_REPLIES))
+    body = {"project_ids": [str(seed().project_id)]}
+    interview_id = client.post(INTERVIEWS, json=body, headers=headers).json()["id"]
+    with client.websocket_connect(f"{INTERVIEWS}/{interview_id}/ws") as ws:
+        ws.send_json({"type": "auth", "token": headers["Authorization"].removeprefix("Bearer ")})
+        for said in ("What do you mean?", GOOD_ANSWER, "Next question please", None):
+            while (message := ws.receive_json())["type"] != "question":
+                pass
+            if said:
+                ws.send_json({"type": "answer", "turn_id": message["turn_id"], "text": said})
+        ws.send_json({"type": "end"})
+        while ws.receive_json()["type"] != "ended":
+            pass
+    run_jobs()
+
+    report = get_report(client, interview_id, headers)
+    shown = [(q["outcome"], q["number"], q["followup"]) for q in report["questions"]]
+    assert shown == [
+        ("clarified", 1, False),
+        ("answered", 1, True),
+        ("skipped", 2, False),
+        ("unanswered", 3, False),
+    ]
+    assert (report["questions_asked"], report["questions_answered"]) == (3, 1)
+    # Scored for what its question was for, and nothing else
+    assert [item["dimension"] for item in report["scores"]] == [report["questions"][1]["focus"]]
+
+
+async def test_a_practice_run_also_shows_what_to_ask_next(
+    client: TestClient, sign_in: SignIn, runtime: Runtime, session: AsyncSession
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    interview_id = await held(session, question(), answer := reply(), mode="practice")
+    await graded(runtime, interview_id, rubric(score(str(answer.id)), next_questions=["Why?"]))
+    assert get_report(client, interview_id, headers)["next_questions"] == ["Why?"]
+
+
+async def test_the_grader_is_asked_again_for_a_dimension_it_left_out(
+    client: TestClient, sign_in: SignIn, runtime: Runtime, session: AsyncSession
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    interview_id = await held(session, question("design_reasoning"), answer := reply())
+    said = str(answer.id)
+    llm = await graded(
+        runtime,
+        interview_id,
+        rubric(score(said)),
+        rubric(score(said), score(said, "design_reasoning", score=1)),
+    )
+    assert len(llm.calls) == 2
+    assert "design_reasoning: no score" in llm.calls[1].user
+    report = get_report(client, interview_id, headers)
+    assert [(item["score"], item["flagged"]) for item in report["scores"]] == [
+        (3, False),
+        (1, False),
+    ]
+    assert report["overall"] == 2.0
+
+
+async def test_a_failed_second_attempt_does_not_lose_the_first(
+    client: TestClient, sign_in: SignIn, runtime: Runtime, session: AsyncSession
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    interview_id = await held(session, question("design_reasoning"), answer := reply())
+    llm = await graded(runtime, interview_id, rubric(score(str(answer.id))), {"nonsense": 1})
+    assert len(llm.calls) == 2
+    scores = by_dimension(get_report(client, interview_id, headers))
+    assert scores["code_understanding"]["score"] == 3
+    # It was asked about and answered, so it counts, with how that answer was judged
+    left_out = scores["design_reasoning"]
+    assert (left_out["score"], left_out["confidence"], left_out["flagged"]) == (2, 0.5, False)
+    assert left_out["quote"] in GOOD_ANSWER
+
+
+async def test_the_second_attempt_does_not_lose_what_the_first_had_right(
+    client: TestClient, sign_in: SignIn, runtime: Runtime, session: AsyncSession
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    interview_id = await held(session, question("design_reasoning"), answer := reply())
+    said = str(answer.id)
+    invented = score(said, "debugging_and_testing", quote="I invented consistent hashing")
+    await graded(
+        runtime,
+        interview_id,
+        rubric(score(said, "design_reasoning", score=1), invented),
+        rubric(score(said, "debugging_and_testing")),
+    )
+    scores = by_dimension(get_report(client, interview_id, headers))
+    assert {name: (item["score"], item["flagged"]) for name, item in scores.items()} == {
+        "design_reasoning": (1, False),
+        "debugging_and_testing": (3, False),
+    }
+
+
+@pytest.mark.parametrize("quoted", ["What do you mean by keys?", "Next question please"])
+async def test_words_that_were_not_an_answer_are_no_evidence(
+    client: TestClient,
+    sign_in: SignIn,
+    runtime: Runtime,
+    session: AsyncSession,
+    quoted: str,
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    others = {
+        text: reply(action, text)
+        for action, text in (
+            ("clarify", "What do you mean by keys?"),
+            ("skip", "Next question please"),
+        )
+    }
+    turns = [turn for other in others.values() for turn in (question(), other)]
+    interview_id = await held(session, *turns, question(), reply())
+    await graded(runtime, interview_id, rubric(score(str(others[quoted].id), quote=quoted)))
+    [item] = get_report(client, interview_id, headers)["scores"]
+    assert (item["flagged"], item["confidence"], item["turn_id"]) == (True, 0.0, None)
+
+
+@pytest.mark.parametrize("action", ["clarify", "skip"])
+async def test_without_a_real_answer_no_model_is_asked(
+    client: TestClient,
+    sign_in: SignIn,
+    runtime: Runtime,
+    session: AsyncSession,
+    action: str,
+) -> None:
+    reviewer = await asyncio.to_thread(sign_in, "meera@example.com", role="reviewer")
+    await asyncio.to_thread(sign_in)
+    interview_id = await held(session, question("design_reasoning"), reply(action, "Hm?"))
+    llm = await graded(runtime, interview_id, rubric())
+    assert llm.calls == []
+    report = get_report(client, interview_id, reviewer)
+    assert report["recommendation"] == "insufficient_evidence"
+    assert "nothing to assess" in report["summary"]
+    assert (report["scores"], report["overall"], report["strengths"]) == ([], None, [])
+    assert len(report["not_assessed"]) == 5
+    assert all(item["reason"] for item in report["not_assessed"])
+
+
+async def test_a_report_from_before_these_details_still_has_its_questions(
+    client: TestClient, sign_in: SignIn, session: AsyncSession
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    interview_id = await held(session, question(), reply())
+    session.add(
+        Report(interview_id=UUID(interview_id), recommendation="mixed", summary="An old report.")
+    )
+    await session.commit()
+    report = get_report(client, interview_id, headers)
+    assert (report["headline"], report["overall"], report["strengths"]) == (None, None, [])
+    assert [item["level"] for item in report["questions"]] == [2]
+    assert len(report["not_assessed"]) == 5
+
+
+async def test_a_persons_scores_count_for_reviewers_and_stay_hidden_from_the_candidate(
+    client: TestClient, sign_in: SignIn, runtime: Runtime, session: AsyncSession
+) -> None:
+    headers = await asyncio.to_thread(sign_in)
+    reviewers = [
+        await asyncio.to_thread(sign_in, email, role="reviewer")
+        for email in ("meera@example.com", "tara@example.com")
+    ]
+    interview_id = await held(session, question(), answer := reply(), question(), reply("skip"))
+    said = str(answer.id)
+    await graded(
+        runtime,
+        interview_id,
+        rubric(score(said), score(said, "design_reasoning", quote="invented", score=2)),
+    )
+    unscored = await held(session, question(), reply())
+    seeded_scores = get_report(client, interview_id, reviewers[0])
+    assert (seeded_scores["overall"], seeded_scores["scores"][1]["flagged"]) == (2.5, True)
+    url = f"/api/v1/reports/{seeded_scores['id']}/scores/{seeded_scores['scores'][0]['id']}"
+    for reviewer, value in zip(reviewers, (4, 1), strict=True):  # the latest one counts
+        body = {"score": value, "rationale": "I asked again"}
+        assert client.patch(url, json=body, headers=reviewer).status_code == 200
+
+    assert get_report(client, interview_id, reviewers[0])["overall"] == 1.5
+    assert get_report(client, interview_id, headers)["overall"] == 2.5
+
+    def listed(path: str, who: Headers) -> dict[str, tuple[Any, ...]]:
+        keys = ("overall", "areas_assessed", "questions_answered")
+        items = client.get(path, headers=who).json()
+        return {item["id"]: tuple(item[key] for key in keys) for item in items}
+
+    assert listed("/api/v1/reviewer/interviews", reviewers[0]) == {
+        interview_id: (1.5, 2, 1),
+        unscored: (None, 0, 1),
+    }
+    assert listed(INTERVIEWS, headers) == {interview_id: (2.5, 2, 1), unscored: (None, 0, 1)}
+    detail = client.get(f"{INTERVIEWS}/{interview_id}", headers=headers).json()
+    assert (detail["overall"], detail["areas_assessed"]) == (2.5, 2)
+
+
+async def test_the_reviewers_list_shows_how_long_an_interview_took(
+    client: TestClient, sign_in: SignIn, session: AsyncSession
+) -> None:
+    await asyncio.to_thread(sign_in)
+    reviewer = await asyncio.to_thread(sign_in, "meera@example.com", role="reviewer")
+    interview_id = await held(session, minutes=60)
+    [item] = client.get("/api/v1/reviewer/interviews", headers=reviewer).json()
+    assert (item["id"], item["duration_s"]) == (interview_id, 900)  # no more than its limit
+    await session.execute(update(Interview).values(ended_at=None, status="active"))
+    await session.commit()
+    [item] = client.get("/api/v1/reviewer/interviews", headers=reviewer).json()
+    assert item["duration_s"] is None

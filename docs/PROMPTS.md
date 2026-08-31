@@ -1,6 +1,6 @@
 # Prompt designs
 
-Each prompt lives in `backend/app/llm/prompts/<id>.md`: a `version: N` line, a `---` line, then the instructions. `question_gen`, `followup_decide` and `rubric_score` are at version 2, the other two at version 1. Version 2 says that questions, expected points and retry problems also arrive in `<untrusted_document>` blocks: they can repeat file names and wording from the candidate's repo. The schemas below are Pydantic models in `backend/app/llm/schemas.py`; Gemini gets their JSON Schema as `response_json_schema`, and DeepSeek, whose JSON mode enforces no schema, gets it at the end of the system prompt. `backend/app/llm/structured.py` validates every reply with Pydantic, whichever model wrote it.
+Each prompt lives in `backend/app/llm/prompts/<id>.md`: a `version: N` line, a `---` line, then the instructions. The number in the file is the current one. Since version 2, `question_gen`, `followup_decide` and `rubric_score` say that questions, expected points and retry problems also arrive in `<untrusted_document>` blocks: they can repeat file names and wording from the candidate's repo. The schemas below are Pydantic models in `backend/app/llm/schemas.py`; Gemini gets their JSON Schema as `response_json_schema`, and DeepSeek, whose JSON mode enforces no schema, gets it at the end of the system prompt. `backend/app/llm/structured.py` validates every reply with Pydantic, whichever model wrote it.
 
 Shared system preamble (`prompts/_preamble.md`, prepended to every prompt by `load_prompt`):
 
@@ -37,10 +37,13 @@ Called bottom-up, for hotspot chunks only, then their files (up to 10), then the
 
 ## 3. `question_gen` (tier: strong, temperature 0.4)
 
-Input: topic, difficulty (L1 recall → L4 design trade-off / failure modes), the candidate's claim (if any), up to 4 retrieved chunks with numbered lines, `path`, line range and `authored_share`, and the questions already asked in this interview.
-Rules: ask about code the candidate authored (`authored_share ≥ 0.5`); cite at least one exact `path:start-end` from the provided chunks; one question, no multi-part; no yes/no; do not reveal the answer; do not repeat a question.
+Input: focus (one rubric dimension, chosen in code), difficulty, topic, the candidate's claim (if any), up to 4 retrieved chunks with numbered lines, `path`, line range and `authored_share`, and the questions already asked in this interview.
 
-Code checks that every citation lies inside a provided chunk the candidate mostly wrote, and that the question is new. On failure it asks again with the problems listed, up to 3 tries in all, then skips the topic.
+The focus decides what kind of question it is, and the prompt says so for each: `code_understanding` how it works, `design_reasoning` why it is built this way, `tradeoffs_and_limitations` where it stops working and what an alternative would cost, `debugging_and_testing` what happens when something fails and how they would check, `claim_substantiation` how they did what the resume says. The difficulty only says how demanding it is: L1 the main idea, L2 how the parts work together, L3 a specific hard case, L4 weighing options.
+
+Rules: ask about behaviour and decisions that matter, never trivia (which prop is read, what one line does, styling, imports); ask about code the candidate authored (`authored_share ≥ 0.5`); cite at least one exact `path:start-end` from the provided chunks; one question, no multi-part; no yes/no; do not reveal the answer; do not repeat a question. Questions are read aloud: at most 45 words, no Markdown, line numbers or paths.
+
+Code checks that every citation lies inside a provided chunk the candidate mostly wrote, and that the question is new. On failure it asks again with the problems listed, up to 3 tries in all, then skips the topic. Code also removes backticks and bold markers from questions and follow-ups, and moves to the next topic instead of asking a follow-up that shares 70% of its wording with an earlier question on the same topic.
 
 ```json
 {
@@ -56,7 +59,9 @@ Code checks that every citation lies inside a provided chunk the candidate mostl
 
 ## 4. `followup_decide` (tier: strong, temperature 0)
 
-Input: question (as `<untrusted_document type="question">`), expected_points (as `<untrusted_document type="expected_points">`), the resume claim (if any, as `<untrusted_document type="claim">`), the candidate's answer (as `<untrusted_document type="answer">`), followups_used on this topic, time left.
+Input: question (as `<untrusted_document type="question">`), expected_points (as `<untrusted_document type="expected_points">`), the resume claim (if any, as `<untrusted_document type="claim">`), the questions already asked, the candidate's answer (as `<untrusted_document type="answer">`), followups_used on this topic, time left. A message that only gives up or asks for the next question never gets here: code recognises it and stores the same JSON with `depth` 1, no covered points and `next_action` `skip`. A message of more than 40 words is never a skip: it was an attempt.
+
+The prompt first asks what the message is: a request about the question or no attempt at all (`clarify`), giving up (`skip`), or an answer. A message with a real attempt and "next question please" is an answer.
 
 ```json
 {
@@ -65,19 +70,21 @@ Input: question (as `<untrusted_document type="question">`), expected_points (as
   "claim_supported": "yes|no|unclear|na",
   "covered_points": ["str"],
   "missing_points": ["str"],
-  "next_action": "followup|harder|next_topic",
-  "followup_question": "str or null (required if next_action=followup)",
+  "next_action": "followup|harder|next_topic|clarify|skip",
+  "followup_question": "str or null (required for followup and clarify)",
   "reason": "one sentence"
 }
 ```
 
-`depth` is an int from 1 to 4. The schema rejects `next_action=followup` without a `followup_question`.
+`depth` is an int from 1 to 4. The schema rejects `followup` and `clarify` without a `followup_question`. For `clarify` it is the same question in simpler words, without a hint.
 
-Code enforces: `followups_used ≥ 2` → `next_topic` regardless of the model's choice; `harder` at L4 or after 3 questions on the topic → `next_topic`. The decision and the action taken are stored in the answer turn's `followup_json`.
+Code enforces: `followups_used ≥ 2` → `next_topic` regardless of the model's choice; `harder` at L4 or after 3 questions on the topic → `next_topic`; a third `clarify` on one question → `skip`; `skip` with covered points or a depth above 1 → `next_topic`. Every `skip` is stored like one that code recognised, whatever else the model wrote. The decision and the `action_taken` are stored in the answer turn's `followup_json`.
 
 ## 5. `rubric_score` (tier: strong, temperature 0)
 
-Input: full transcript: each question with its citations and expected_points as `<untrusted_document type="question">`, and each answer as `<untrusted_document type="answer" turn_id="...">`; the rubric is in the prompt. Score each dimension the interview covered 1–4, at most one score per dimension. Dimensions it did not cover are left out, so the report omits them. If no answer was given, no call is made and the report is `insufficient_evidence`.
+Input: full transcript: each question with the dimension it was asked for (`turns.focus`, unknown in older interviews), its citations and expected_points as `<untrusted_document type="question">`, and each answer as `<untrusted_document type="answer" turn_id="...">`; the rubric is in the prompt. An exchange in which the candidate asked what the question meant (`action_taken` = `clarify`) is left out, because the same question follows in simpler words. A question that was skipped (`skip`) or never answered is followed by a plain line that says so, without the candidate's words, so nothing in it can be quoted.
+
+Every dimension with some evidence gets a score from 1 to 4, at most one per dimension; weak evidence lowers `confidence`. An answered question that was asked for a dimension always leads to a score for it, and an answer that fails is evidence for a 1. Every other dimension gets an entry in `not_assessed`. If there is no answer at all, or only skipped and clarified questions, no call is made and the report is `insufficient_evidence`.
 
 Rubric dimensions: `code_understanding`, `design_reasoning`, `tradeoffs_and_limitations`, `debugging_and_testing`, `claim_substantiation`.
 Rubric note (in prompt): "Score demonstrated understanding only. Ignore accent, grammar, fluency, filler words and transcription errors. Authorship signals are not part of any score."
@@ -93,10 +100,21 @@ Rubric note (in prompt): "Score demonstrated understanding only. Ignore accent, 
     "code_ref": "path:start-end",
     "rationale": "1-2 sentences"
   }],
+  "not_assessed": [{"dimension": "debugging_and_testing", "reason": "one plain sentence"}],
+  "strengths": [{"text": "what the candidate explained well", "turn_id": "uuid"}],
+  "improvements": [{"text": "what was missing, and what to learn or add", "turn_id": "uuid"}],
+  "next_questions": ["a question for the reviewer to ask"],
   "recommendation": "strong|mixed|weak|insufficient_evidence",
-  "summary": "3-4 sentences for the reviewer",
+  "headline": "one sentence, at most 25 words",
+  "summary": "3-4 sentences",
   "injection_detected": false
 }
 ```
 
-`score` is 1–4 and `confidence` 0–1. Post-validation in code: `turn_id` must be a candidate turn and `quote` must appear in it word for word (runs of whitespace count as one space); `code_ref` must fall inside an analysed chunk of the interview's repos. Failures → one repair retry, then that score gets `confidence=0` and `flagged=true` for the reviewer. If a dimension comes back twice, the higher-confidence score is kept.
+The candidate reads everything but `recommendation` and `next_questions` (in practice mode those too), so the prompt asks for neutral wording and keeps the recommendation out of the texts.
+
+The JSON Schema marks every field as required, but validation accepts a reply without `not_assessed`, `strengths`, `improvements`, `next_questions` or `headline`: models that are not held to the schema leave some out, and that must not fail the scoring.
+
+`score` is 1–4 and `confidence` 0–1. Post-validation in code: `turn_id` must be a candidate turn and `quote` must appear in it word for word (runs of whitespace count as one space); `code_ref` must fall inside an analysed chunk of the interview's repos. `turn_id` cannot be a skipped or clarified turn. A dimension that an answered question was asked for must have a score. Failures → one repair retry for all of them together (if that call fails, the first reply is used); after that, each dimension keeps the reply whose evidence was good. A score with bad evidence gets `confidence=0` and `flagged=true`. A dimension that was asked about and answered, but still has no score, gets one from the `depth` of those answers (their mean, rounded) with `confidence=0.5`, so that failing at a dimension never raises the overall score; without such answers it is reported as not assessed. If a dimension comes back twice, the higher-confidence score is kept.
+
+Code also completes the report: `not_assessed` entries for dimensions with a score are dropped and missing ones are written from the turns; strengths, improvements and next questions are cut to 3 each; a `turn_id` that is not an answer's is removed from its strength or improvement. The per-question part of the report comes from `turns.followup_json`, without a model call.

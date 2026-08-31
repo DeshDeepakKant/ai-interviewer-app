@@ -19,21 +19,18 @@ export function DeleteData() {
 
   return (
     <div>
-      <p className="mb-4 max-w-prose text-muted">
-        You can delete your resumes, projects, code analyses, interviews and reports at any time.
-      </p>
       <ConfirmAction
         trigger="Delete my data"
         question="Delete everything you have added here?"
-        detail="Resumes, projects, code analyses, interviews and reports are removed for good. Reviewers lose them too. Your account stays."
+        detail="Resumes, projects, code analyses, interviews, reports and commit emails are removed for good. Reviewers lose them too."
         confirm="Delete everything"
         cancel="Keep my data"
         danger
         onConfirm={deleteAll}
       />
-      <p role="status" className="mt-3">
-        {deleted && 'Your data has been deleted.'}
-      </p>
+      <div role="status">
+        {deleted && <p className="mt-3">Your data has been deleted.</p>}
+      </div>
     </div>
   )
 }

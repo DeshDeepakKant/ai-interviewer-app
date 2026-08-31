@@ -3,6 +3,17 @@ import type { InterviewMode, InterviewStatus } from '../api/types'
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 
+const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+export const formatDate = (iso: string) => date.format(new Date(iso))
+
+/** "12 min", or "45 s" when it was shorter than a minute. */
+export const formatDuration = (seconds: number) =>
+  seconds < 60 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`
+
+/** "1 project", "3 projects". */
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso))
 
 export const formatPercent = (fraction: number) => `${Math.round(fraction * 100)}%`

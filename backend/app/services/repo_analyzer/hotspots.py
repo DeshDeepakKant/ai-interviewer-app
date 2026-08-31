@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Literal
 
 from app.services.repo_analyzer.types import CodeGraph, CodeNode, EdgeKind
 
@@ -32,33 +33,86 @@ MIN_LINES = 4
 # Tests, migrations, configuration and trivial functions stay available for a repo that has little
 # else, but a typical function of ordinary code should come first.
 LOW_PRIORITY_FACTOR = 0.1
+# A component that is mostly markup is long and branches a lot, and so looks important. The code
+# behind it says more about its author.
+MARKUP_FACTOR = 0.25
 
-_LOW_PRIORITY_DIRS = frozenset(
+# Places in the ranking for one file, while other files have something to offer
+MAX_PER_FILE = 3
+
+_SUPPORT_DIRS = frozenset(
     {
         "__mocks__",
         "__tests__",
         "alembic",
         "config",
         "cypress",
+        "demo",
         "e2e",
+        "examples",
         "fixtures",
         "migrations",
+        "scripts",
+        "seeds",
         "settings",
         "spec",
         "specs",
+        "styles",
         "test",
         "tests",
     }
 )
-_LOW_PRIORITY_FILE = re.compile(
+_SUPPORT_FILE = re.compile(
     r"""
     (test_.*|.*_test|tests|conftest)\.py          # Python tests
     | .*\.(test|spec|stories|config)\.[a-z]+      # app.test.tsx, vite.config.ts
     | (setup|manage|wsgi|asgi)\.py
     | (config|settings|gulpfile|gruntfile)\.[a-z]+
+    | (seed|demo)([_.-].*)?\.[a-z]+ | seed(s|er|data|db)\.[a-z]+
+    | (.*[._-])?(theme|styles?)\.[a-z]+
     """,
     re.VERBOSE,
 )
+
+_MARKUP_SUFFIXES = frozenset({".jsx", ".tsx", ".vue", ".svelte"})
+_SCRIPT_SUFFIXES = frozenset({".js", ".ts"})  # these hold components too, in the right folder
+_UI_DIRS = frozenset({"components", "layouts", "pages", "screens", "views"})
+# Folders whose code is logic whatever its suffix: AuthContext.jsx, pages/api/login.ts
+_LOGIC_DIRS = frozenset(
+    {
+        "api",
+        "context",
+        "contexts",
+        "hooks",
+        "lib",
+        "providers",
+        "server",
+        "services",
+        "store",
+        "stores",
+        "utils",
+    }
+)
+
+Role = Literal["logic", "ui", "support"]
+
+
+def role_of(path: str) -> Role:
+    """What a file is for, as far as its path tells. `support`: tests, settings, sample data."""
+    file = PurePosixPath(path.lower())
+    folders = set(file.parts[:-1])
+    if folders & _SUPPORT_DIRS or _SUPPORT_FILE.fullmatch(file.name):
+        return "support"
+    if folders & _LOGIC_DIRS:
+        return "logic"
+    if file.suffix in _MARKUP_SUFFIXES or (file.suffix in _SCRIPT_SUFFIXES and folders & _UI_DIRS):
+        return "ui"
+    return "logic"
+
+
+def is_markup(path: str, name: str) -> bool:
+    """A component itself, as opposed to a handler inside it such as `Chat.sendMessage`."""
+    return role_of(path) == "ui" and name.rpartition(".")[2][:1].isupper()
 
 
 @dataclass(frozen=True)
@@ -97,14 +151,19 @@ def rank_hotspots(graph: CodeGraph, shares: Mapping[str, float], limit: int = 20
         scored.append((Hotspot(node.key, score, share, central[node.key]), node))
     scored.sort(key=lambda item: (-item[0].score, item[1].path, item[1].start_line, item[1].key))
 
-    chosen: list[tuple[Hotspot, CodeNode]] = []
+    first: list[Hotspot] = []
+    surplus: list[Hotspot] = []  # one large file must not take all the places
+    kept: defaultdict[str, list[CodeNode]] = defaultdict(list)
     for hotspot, node in scored:
-        if len(chosen) >= limit:
+        if len(first) >= limit:
             break
+        same_file = kept[node.path]
         # A nested function and the one around it would lead to the same question twice.
-        if not any(_nested(node, other) for _, other in chosen):
-            chosen.append((hotspot, node))
-    return [hotspot for hotspot, _ in chosen]
+        if len(same_file) == limit or any(_nested(node, other) for other in same_file):
+            continue
+        same_file.append(node)
+        (first if len(same_file) <= MAX_PER_FILE else surplus).append(hotspot)
+    return (first + surplus)[:limit]
 
 
 def _degrees(graph: CodeGraph, kind: EdgeKind, keys: Collection[str]) -> dict[str, float]:
@@ -155,12 +214,11 @@ def _substance(node: CodeNode, own_lines: int) -> float:
 
 
 def _priority(node: CodeNode) -> float:
-    path = PurePosixPath(node.path.lower())
     factor = 1.0
-    if not _LOW_PRIORITY_DIRS.isdisjoint(path.parts[:-1]) or _LOW_PRIORITY_FILE.fullmatch(
-        path.name
-    ):
+    if role_of(node.path) == "support":
         factor *= LOW_PRIORITY_FACTOR
+    elif is_markup(node.path, node.name):
+        factor *= MARKUP_FACTOR
     if _lines(node) < MIN_LINES:
         factor *= LOW_PRIORITY_FACTOR
     return factor
@@ -172,7 +230,5 @@ def _lines(node: CodeNode) -> int:
 
 def _nested(a: CodeNode, b: CodeNode) -> bool:
     """Whether one contains the other. Merely sharing a line, as `}, () => {` does, is fine."""
-    if a.path != b.path:
-        return False
     outer, inner = (a, b) if _lines(a) >= _lines(b) else (b, a)
     return outer.start_line <= inner.start_line and inner.end_line <= outer.end_line

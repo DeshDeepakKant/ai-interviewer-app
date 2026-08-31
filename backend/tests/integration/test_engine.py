@@ -5,19 +5,21 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from langchain_core.runnables import RunnableConfig
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from app.core.config import EMBED_DIM
 from app.db.models import Interview, Turn, User
 from app.db.session import create_session_factory
+from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeEmbeddingProvider, FakeLLMProvider
 from app.llm.provider import EmbedTask, LLMError
 from app.llm.recorder import DbCallRecorder
 from app.runtime import Runtime
 from app.services.interview.checkpoints import open_checkpointer
-from app.services.interview.engine import InterviewEngine, Step
-from tests.support.replies import GOOD_ANSWER, interview_replies
+from app.services.interview.engine import InterviewEngine, State, Step
+from tests.support.replies import GOOD_ANSWER, decision, interview_replies
 from tests.support.seed import seed_project
 
 EMAIL = "asha@example.com"
@@ -86,19 +88,195 @@ async def test_a_scripted_six_answer_interview_reaches_the_end(
         levels.append((step.question["topic"], step.question["difficulty"]))
         step = await reply(engine, interview_id, step)
 
-    first, second, third = "DocChat: search (app/search.py)", "DocChat: Caches", "DocChat: chunker"
-    assert [topic.startswith((first, second, third)) for topic, _ in levels] == [True] * 6
-    assert [level for _, level in levels] == ["L1", "L1", "L2", "L1", "L1", "L1"]
+    claim, search, chunker = (
+        "Caches embeddings in Redis",
+        "search in search.py",
+        "chunker in chunker.py",
+    )
+    assert levels == [
+        (claim, "L2"),
+        (claim, "L2"),  # the follow-up
+        (claim, "L3"),
+        (search, "L2"),
+        (chunker, "L2"),
+        (chunker, "L2"),
+    ]
 
     saved = await turns(session, interview_id)
     assert [turn.role for turn in saved] == ["interviewer", "candidate"] * 6
     assert [turn.idx for turn in saved] == list(range(12))
+    assert [turn.focus for turn in saved] == [
+        "claim_substantiation",
+        None,
+        "claim_substantiation",  # a follow-up is for the same dimension
+        None,
+        "code_understanding",
+        None,
+        "design_reasoning",
+        None,
+        "debugging_and_testing",
+        None,
+        "debugging_and_testing",
+        None,
+    ]
     assert saved[2].text == "Can you say more?"
     assert saved[2].citations == saved[0].citations
     assert saved[1].followup_json is not None
     assert saved[1].followup_json["action_taken"] == "followup"
     interview = await session.get_one(Interview, interview_id)
     assert (interview.status, interview.topics_covered) == ("scoring", 3)
+
+
+async def say(engine: InterviewEngine, interview_id: UUID, step: Step, text: str) -> Step:
+    assert step.question is not None
+    return await engine.answer(interview_id, step.question["turn_id"], text)
+
+
+def clarification(text: str) -> dict[str, Any]:
+    return decision("clarify", depth=1, covered_points=[], followup_question=text)
+
+
+async def test_asking_what_a_question_means_costs_nothing(
+    make_engine: Callable[..., InterviewEngine], interview_id: UUID, session: AsyncSession
+) -> None:
+    judgements = [
+        clarification("How do you `store` it?"),
+        *(decision("followup", followup_question=f"What about case {n}?") for n in range(3)),
+    ]
+    llm = FakeLLMProvider(dict(DEMO_REPLIES) | {"followup_decide": judgements})
+    engine = make_engine(llm)
+    first = await engine.resume(interview_id)
+    again = await say(engine, interview_id, first, "yeah i can answer you")
+
+    assert first.question and again.question
+    assert again.feedback is None
+    assert again.question["text"] == "How do you store it?"
+    assert again.question["followup"] is True
+    for key in ("citations", "expected_points", "topic", "difficulty", "focus"):
+        assert again.question[key] == first.question[key]  # type: ignore[literal-required]
+
+    # Both follow-ups are still available
+    second = await say(engine, interview_id, again, GOOD_ANSWER)
+    third = await say(engine, interview_id, second, GOOD_ANSWER)
+    fourth = await say(engine, interview_id, third, GOOD_ANSWER)
+    actions = [
+        t.followup_json["action_taken"]
+        for t in await turns(session, interview_id)
+        if t.followup_json
+    ]
+    assert actions == ["clarify", "followup", "followup", "next_topic"]
+    assert fourth.question
+    assert fourth.question["topic"] != first.question["topic"]
+    assert fourth.question["followup"] is False
+
+
+async def test_a_followup_that_repeats_the_topic_s_question_is_not_asked(
+    make_engine: Callable[..., InterviewEngine], interview_id: UUID
+) -> None:
+    llm = FakeLLMProvider(interview_replies("followup"))  # always the same follow-up
+    engine = make_engine(llm)
+    first = await engine.resume(interview_id)
+    second = await reply(engine, interview_id, first)
+    third = await reply(engine, interview_id, second)
+
+    assert first.question and second.question and third.question
+    assert second.question["followup"] is True
+    assert third.question["topic"] != first.question["topic"]
+    # On another topic the same words ask something new
+    fourth = await reply(engine, interview_id, third)
+    assert fourth.question
+    assert fourth.question["followup"] is True
+
+
+SKIPPED = {
+    "depth": 1,
+    "specificity": "vague",
+    "claim_supported": "unclear",
+    "covered_points": [],
+    "next_action": "skip",
+    "followup_question": None,
+    "reason": "The candidate moved on without answering.",
+    "action_taken": "skip",
+}
+
+
+async def test_the_third_clarification_of_a_question_is_a_skip(
+    make_engine: Callable[..., InterviewEngine], interview_id: UUID, session: AsyncSession
+) -> None:
+    judgements = [clarification(f"Simpler, version {n}") for n in range(1, 5)]
+    engine = make_engine(FakeLLMProvider(dict(DEMO_REPLIES) | {"followup_decide": judgements}))
+    step = await engine.resume(interview_id)
+    assert step.question
+    expected_points = step.question["expected_points"]
+    topics = []
+    for _ in range(4):
+        assert step.question
+        topics.append(step.question["topic"])
+        step = await say(engine, interview_id, step, "hello can you hear me")
+    assert topics[0] == topics[1] == topics[2] != topics[3]
+    # Asking what is meant is never graded, however often
+    third = (await turns(session, interview_id))[5]
+    assert third.followup_json == SKIPPED | {"missing_points": expected_points}
+    assert step.question
+    assert step.question["text"] == "Simpler, version 4"  # each question has its own two
+
+
+async def test_a_skip_moves_on_without_asking_the_model(
+    make_engine: Callable[..., InterviewEngine], interview_id: UUID, session: AsyncSession
+) -> None:
+    llm = FakeLLMProvider(interview_replies("next_topic"))
+    engine = make_engine(llm)
+    first = await engine.resume(interview_id)
+    second = await say(engine, interview_id, first, "I don't know. Next question please.")
+
+    assert [call.prompt_id for call in llm.calls] == ["question_gen", "question_gen"]
+    assert first.question and second.question
+    assert second.question["topic"] != first.question["topic"]
+    assert second.question["focus"] != first.question["focus"]
+    assert second.question["difficulty"] == "L1"
+    answer = (await turns(session, interview_id))[1]
+    assert answer.followup_json == SKIPPED | {"missing_points": first.question["expected_points"]}
+    assert (await session.get_one(Interview, interview_id)).topics_covered == 1
+
+
+class Older(InterviewEngine):
+    """The engine before it knew about focus and clarifications."""
+
+    async def _plan(self, state: State, config: RunnableConfig) -> State:
+        return self._forget(await super()._plan(state, config))
+
+    async def _ask(self, state: State, config: RunnableConfig) -> State:
+        return self._forget(await super()._ask(state, config))
+
+    @staticmethod
+    def _forget(state: State) -> State:
+        for key in ("clarifications", "focus_asked", "focus_answered"):
+            state.pop(key, None)  # type: ignore[misc]
+        if question := state.get("question"):
+            del question["focus"], question["followup"]  # type: ignore[misc]
+        return state
+
+
+async def test_an_interview_from_before_focus_and_clarifications_goes_on(
+    runtime: Runtime,
+    checkpointer: Any,
+    make_engine: Callable[..., InterviewEngine],
+    interview_id: UUID,
+) -> None:
+    judgements = [clarification("In short?"), decision("followup"), decision("harder")]
+    llm = FakeLLMProvider(dict(DEMO_REPLIES) | {"followup_decide": judgements})
+    await Older(replace(runtime, llm=llm), checkpointer, Clock()).resume(interview_id)
+
+    engine = make_engine(llm)
+    step = await engine.resume(interview_id)
+    asked = []
+    for _ in range(3):
+        assert step.question
+        asked.append((step.question["focus"], step.question["followup"]))
+        step = await reply(engine, interview_id, step)
+    assert asked == [(None, False), (None, True), (None, True)]
+    assert step.question
+    assert (step.question["focus"], step.question["followup"]) == ("claim_substantiation", False)
 
 
 async def test_a_restarted_server_continues_from_the_same_question(

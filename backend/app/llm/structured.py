@@ -4,6 +4,7 @@ A provider only sends text and hands back what came out. Validation, the single 
 and the record of every attempt are the same for all of them.
 """
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -93,6 +94,10 @@ async def checked_json[T: BaseModel](
         except RequestFailed as exc:
             await record(started, exc.tokens_in, exc.tokens_out, exc.reason)
             raise RequestFailed(f"{prompt_id}: request to {model} failed: {exc.reason}") from exc
+        except asyncio.CancelledError:
+            # Whoever was waiting has turned to a backup, or gone. The log should still show it.
+            await record(started, 0, 0, "given up before a reply came")
+            raise
         try:
             data = schema.model_validate_json(reply.text)
         except ValidationError as exc:

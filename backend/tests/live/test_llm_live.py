@@ -102,7 +102,9 @@ async def question_gen(llm: LLMProvider) -> None:
         chunk_ids=[],
     )
     chunk = CodeChunk(path=PATH, start_line=1, end_line=LAST_LINE, content=CODE, authored_share=1.0)
-    asked = await generate_question(llm, topic, "L2", [chunk], [], CallContext())
+    asked = await generate_question(
+        llm, topic, "claim_substantiation", "L2", [chunk], [], CallContext()
+    )
     assert asked is not None  # None: no question cited lines that exist, in three tries
     assert asked.question.expected_points
 

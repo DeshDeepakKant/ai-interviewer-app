@@ -12,15 +12,23 @@ export function parseCodeRef(text: string): CodeRef | null {
 }
 
 /**
- * Link to these exact lines on GitHub, at the commit that was analysed. The URL came from a
- * user, so anything that is not a plain https://github.com address gives no link.
+ * "owner/name" of a repository, and a safe link to it. The URL came from a user, so anything that
+ * is not a plain https://github.com address gives null.
  */
+export function parseRepoUrl(url: string): { name: string; href: string } | null {
+  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url)
+  if (!match) return null
+  const name = `${match[1]}/${match[2]}`
+  return { name, href: `https://github.com/${name}` }
+}
+
+/** Link to these exact lines on GitHub, at the commit that was analysed. */
 export function githubUrl(
   repo: Pick<Repo, 'url' | 'commit_sha'> | null | undefined,
   { path, start_line, end_line }: CodeRef,
 ): string | null {
-  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(repo?.url ?? '')
-  if (!match || !repo?.commit_sha) return null
+  const link = parseRepoUrl(repo?.url ?? '')
+  if (!link || !repo?.commit_sha) return null
   const file = path.split('/').map(encodeURIComponent).join('/')
-  return `https://github.com/${match[1]}/${match[2]}/blob/${encodeURIComponent(repo.commit_sha)}/${file}#L${start_line}-L${end_line}`
+  return `${link.href}/blob/${encodeURIComponent(repo.commit_sha)}/${file}#L${start_line}-L${end_line}`
 }

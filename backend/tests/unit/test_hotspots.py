@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from app.services.repo_analyzer.hotspots import centrality, rank_hotspots
+from app.services.repo_analyzer.hotspots import centrality, is_markup, rank_hotspots, role_of
 from app.services.repo_analyzer.types import CodeEdge, CodeGraph, CodeNode, EdgeKind, NodeKind
 
 
@@ -193,6 +193,9 @@ def test_a_wrapper_around_a_module_does_not_hide_what_is_inside() -> None:
         "Config/passport.js",
         "shop/settings.py",
         "manage.py",
+        "api/seed_demo_users.py",
+        "scripts/import_users.py",
+        "web/src/theme.js",
     ],
 )
 def test_supporting_code_comes_after_ordinary_code(path: str) -> None:
@@ -205,6 +208,49 @@ def test_supporting_code_comes_after_ordinary_code(path: str) -> None:
 def test_similar_names_are_ordinary_code(path: str) -> None:
     bigger = node(f"{path}::f", end=40)
     assert ranked(CodeGraph([node("a.py::f", end=20), bigger]))[0] == bigger.key
+
+
+@pytest.mark.parametrize(
+    ("path", "role"),
+    [
+        ("api/interview_graph.py", "logic"),
+        ("web/src/components/Header.jsx", "ui"),
+        ("web/src/App.tsx", "ui"),
+        ("src/pages/Home.js", "ui"),
+        ("src/pages/api/login.ts", "logic"),  # Next.js
+        ("web/src/contexts/AuthContext.jsx", "logic"),
+        ("web/src/components/Header.test.jsx", "support"),
+        ("api/seed_demo_users.py", "support"),
+        ("api/seeding_strategy.py", "logic"),
+        ("web/src/MockInterview.js", "logic"),
+    ],
+)
+def test_the_role_of_a_file_comes_from_its_path(path: str, role: str) -> None:
+    assert role_of(path) == role
+
+
+def test_a_component_is_markup_and_the_handlers_in_it_are_not() -> None:
+    assert is_markup("src/components/Chat.jsx", "Chat")
+    assert not is_markup("src/components/Chat.jsx", "Chat.sendMessage")
+    assert not is_markup("app/cache.py", "Cache")
+
+
+def test_a_large_component_comes_after_ordinary_code() -> None:
+    header = node("web/src/components/Header.jsx::Header", 1, 800, complexity=60)
+    handler = node("web/src/components/Chat.jsx::Chat.send", 1, 40, complexity=6)
+    route = node("api/users.py::login", 1, 40, complexity=6)
+    assert ranked(CodeGraph([header, handler, route]))[-1] == header.key
+
+
+def test_one_file_does_not_take_all_the_places() -> None:
+    big = [node(f"big.py::f{i}", i * 50, i * 50 + 40, complexity=9) for i in range(6)]
+    small = [node(f"s{i}.py::f", 1, 12, complexity=2) for i in range(2)]
+    order = ranked(CodeGraph([*big, *small]), limit=6)
+    assert [key.partition("::")[0] for key in order] == ["big.py"] * 3 + [
+        "s0.py",
+        "s1.py",
+        "big.py",
+    ]
 
 
 def test_trivial_functions_come_last() -> None:

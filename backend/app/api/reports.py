@@ -8,7 +8,7 @@ from app.api.deps import CurrentUser, SessionDep, require_role
 from app.api.interviews import ReadableInterview
 from app.api.schemas import DecisionIn, ReportOut, ReviewerInterviewOut, ScoreOut, ScoreOverrideIn
 from app.db.models import Interview, Report, Role, Score, User
-from app.services.reports import build_report, override_score
+from app.services.reports import build_report, duration_s, override_score, results_of
 
 router = APIRouter()
 
@@ -89,7 +89,10 @@ async def list_reviewer_interviews(
     )
     if before is not None:
         query = query.where(Interview.id < before)
-    rows = await session.execute(query)
+    rows = (await session.execute(query)).all()
+    results = await results_of(
+        session, [interview.id for interview, _, _ in rows], for_reviewer=True
+    )
     return [
         ReviewerInterviewOut.model_validate(
             {
@@ -100,8 +103,10 @@ async def list_reviewer_interviews(
                 "project_names": interview.project_names,
                 "recommendation": report.recommendation if report else None,
                 "decision": report.decision if report else None,
+                "duration_s": duration_s(interview),
                 "created_at": interview.created_at,
             }
+            | results[interview.id]._asdict()
         )
         for interview, email, report in rows
     ]

@@ -2,7 +2,7 @@ import { ChevronDown } from 'lucide-react'
 import { useId, type ComponentProps, type ReactNode } from 'react'
 
 export const inputClass =
-  'block w-full min-h-11 rounded-control border border-edge bg-field px-3.5 py-2 text-field-ink placeholder:text-field-muted'
+  'block w-full min-h-10 rounded-control border border-edge bg-field px-3 py-2 text-field-ink placeholder:text-field-muted'
 
 interface FieldProps extends ComponentProps<'input'> {
   label: string

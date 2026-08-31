@@ -32,13 +32,14 @@ export const meQuery = queryOptions({
   staleTime: 60_000,
 })
 
+export const isBeingRead = (status: string | undefined) =>
+  status === 'uploaded' || status === 'parsing'
+
 export const resumesQuery = queryOptions({
   queryKey: ['resumes'],
   queryFn: ({ signal }) => api('get', '/api/v1/resumes', { signal }),
   refetchInterval: ({ state }) =>
-    state.data?.some(({ status }) => status === 'uploaded' || status === 'parsing')
-      ? POLL_MS
-      : false,
+    state.data?.some(({ status }) => isBeingRead(status)) ? POLL_MS : false,
 })
 
 export const isAnalysing = (status: string | undefined) =>

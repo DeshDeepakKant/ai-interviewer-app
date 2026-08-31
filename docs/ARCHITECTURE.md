@@ -61,7 +61,7 @@ flowchart LR
 4. **Analyse (async):** one Arq job per repo (section 4). UI polls `GET /projects`, which includes each repo's status and stage.
 5. **Plan:** topic plan from claims, the candidate's hotspots and stack gaps.
 6. **Interview:** state machine (section 5) over WebSocket. In voice mode the browser records each answer and uploads it to `POST /voice/transcribe`; the candidate checks the transcript and sends it as the answer. Questions are read aloud through `POST /voice/synthesize`.
-7. **Score:** an Arq job after the interview ends. Per rubric dimension: score, confidence, quote, `file:line`. Dimensions the interview did not cover are left out.
+7. **Score:** an Arq job after the interview ends. Per rubric dimension: score, confidence, quote, `file:line`. A dimension without a score is listed in `not_assessed` with the reason.
 8. **Review:** reviewer overrides scores and sets the decision. Overrides are saved as eval labels.
 
 ## 4. Repo-analysis pipeline
@@ -76,17 +76,22 @@ clone (shallow, size cap) → secret scan + redact → language detect → tree-
 - **Secret scan:** a regex scanner (`secret_scan.py`) over every file as it is read. Matches replaced by `[REDACTED_SECRET]` (line count unchanged) before any embed/summarise/store.
 - **Code graph:** nodes `file`, `class`, `function`; edges `imports`, `calls`, `defines`. Postgres adjacency tables; no graph DB.
 - **Authorship:** `git log --numstat` + `git blame --porcelain`, matched against the candidate's confirmed emails (the account email until they set some). Signals (soft, with explanation): no commit matches the candidate's emails, single huge initial commit, very compressed timeline, high similarity to a known template README. Never part of the score.
-- **Hotspots:** `authored_share × call-graph degree × size/complexity`, top 20 per repo.
+- **Hotspots:** `authored_share × call-graph degree × size/complexity`, top 20 per repo. Tests, settings, migrations, sample data and styling count for a tenth, and a component that is mostly markup for a quarter: such code is long and looks important, but says little about its author. One file gets at most 3 of the places while other files have something to offer. What a file is for is read from its path (`role_of` in `hotspots.py`).
 - **Chunking:** one chunk per function/class up to 120 lines (larger ones split), other code and config in 60-line windows, with `path`, `start_line`, `end_line`, `authored_share`. README and other prose files (`.md`, `.rst`) are not chunked, so they are never evidence. At most 1,000 chunks per repo, the candidate's own code first. Embedded with Gemini embeddings into `vector(N)` where N = `EMBED_DIM`.
 - **Summaries:** only the hotspots and their files (up to 10) are summarised, then the repo (from those plus the README and file list). Cached in `summary_cache` by owner, model, input hash, prompt version and model tier.
-- **Claim matching:** each claim → supporting chunks (vector search + keyword) or `unverified` (probe in interview).
+- **Claim matching** (`claims.py`, plain rules, no model): a claim is split into technologies and identifiers ("LangGraph", "RBAC"), figures ("150 ms") and ordinary words. Technologies are looked for in every chunk of the repo, ordinary words in the 8 nearest chunks (vector search) and in those with a technology. Then:
+  - `supported`: every technology and figure is there, and the evidence contains at least half of the ordinary words. A figure must be in a chunk that shows half of the claim by itself, because any number occurs somewhere. Without a technology in the claim, three quarters of its words must be there.
+  - `partial`: some technologies are there, or, for a claim that names none, half of its words and at least three. This is also the result for a real system whose figure is not in the code.
+  - `unverified`: none of the technologies is there, whatever else matches. Claims about Kubernetes stay unverified in a repo without it.
+
+  `note` says in a sentence what was found and what was not. The evidence is the 1 to 3 chunks that together show most of the claim. Text on a page or in sample data does not count: a site that says "Kubernetes" does not use it. "Supported" never means that the claim is true, only that the code contains what it talks about. Claims are matched when a repo is analysed, so older results change with the next analysis.
 
 ## 5. Interview state machine (LangGraph)
 
 ```mermaid
 stateDiagram-v2
     [*] --> Plan
-    Plan --> AskQuestion: topics + difficulty L1
+    Plan --> AskQuestion: topics + difficulty L2
     AskQuestion --> Validate
     Validate --> AskQuestion: no citation / not candidate code (max 2 retries)
     Validate --> AwaitAnswer
@@ -94,19 +99,29 @@ stateDiagram-v2
     AwaitAnswer --> Wrap: timeout / candidate ends
     EvaluateAnswer --> FollowUp: shallow (max 2 per topic)
     EvaluateAnswer --> RaiseDifficulty: strong
-    EvaluateAnswer --> NextTopic: covered / stuck
+    EvaluateAnswer --> NextTopic: covered / stuck / skipped
+    EvaluateAnswer --> Clarify: asked what is meant (max 2 per question)
     FollowUp --> AwaitAnswer
+    Clarify --> AwaitAnswer: same question, simpler words
     RaiseDifficulty --> AskQuestion
     NextTopic --> AskQuestion: coverage < target, time + budget left
     NextTopic --> Wrap: done
     Wrap --> Score --> [*]
 ```
 
-In code the nodes are `plan`, `ask` (generates and validates the question; a topic with no valid question after 3 tries is skipped), `await_answer` (a LangGraph interrupt), `evaluate`, `follow_up` and `wrap`. Harder questions and new topics go back to `ask`. Scoring is an Arq job queued once `wrap` runs.
+In code the nodes are `plan`, `ask` (generates and validates the question; a topic with no valid question after 3 tries is skipped), `await_answer` (a LangGraph interrupt), `evaluate`, `follow_up` (also asks the clarifications) and `wrap`. Harder questions and new topics go back to `ask`. Scoring is an Arq job queued once `wrap` runs.
 
-State: `topics[]` (id, kind, title, claim, chunk ids), `position`, `difficulty` L1–L4, `questions_on_topic`, `followups_used`, `turn_count`, `tokens_used`, `topics_covered`, the current `question`, `reply` and `feedback`. Time left and the token budget are read from the `interviews` row. State is checkpointed to Postgres after each node by `langgraph-checkpoint-postgres` (thread id = interview id), so a dropped WebSocket or restarted server can resume. Turn ids are uuid5 of (interview id, turn index), so a re-run node cannot create a second turn.
+**Topics** (`planner.py`): one per 150 seconds, at least 5 and at most 10. Each project gives its first 3 resume claims (those the code supports, wholly or partly, come first), then code, taking turns with any further claims, then listed technologies that the code does not show. Hotspots are put in order again when the interview is planned, from their paths, so repos analysed earlier benefit too: logic first, then handlers inside pages, and only when those are used up pages themselves, sample data and settings. Within each of the two groups no file comes up twice before every file has come up once. Several projects take turns, and then titles begin with the project's name.
 
-Branching is decided by the follow-up JSON (`next_action`), not free text, so it is deterministic and unit-testable with the fake LLM. Code has the last word: a follow-up past 2 per topic, or `harder` at L4 or after 3 questions on a topic, becomes `next_topic`.
+**Focus** (`focus.py`): every question is asked for one rubric dimension, chosen in code: the one with the fewest answers so far, then the one asked about least, among those that suit the topic. Claims start with `claim_substantiation`, code with `code_understanding`; only a topic with a claim can be about `claim_substantiation`. Five answered questions therefore cover all five dimensions as long as one topic has a claim, however weak the answers are. Follow-ups and clarifications keep the focus. A skipped question does not count as an answer, so its dimension comes up again after the others.
+
+**Difficulty** says how demanding a question is; what kind of question it is comes from the focus. Topics open at L2. They used to open at L1, defined as "what does this code do", and only strong answers led on, so most interviews asked nothing but that, often about details. After an answer without content or a skip the next topic opens at L1, now "about the main idea", and after a strong answer at L3 or L4 it opens at L3.
+
+**Messages that are not answers:** `clarify` puts the same question in simpler words. It uses up no follow-up, gives no practice feedback and does not count as an answer; the third time on one question it is stored as a `skip`, so it is never graded. `skip` moves on at once, and is always stored with depth 1 and no covered points. Plain skips ("I don't know, next question please") are recognised in code by `is_skip`, without a model call, and only if nothing else is left in the message; the model decides the rest. A skip that the model proposes although it found some content counts as an answer.
+
+State: `topics[]` (id, kind, title, claim, chunk ids), `position`, `difficulty` L1–L4, `questions_on_topic`, `followups_used`, `clarifications`, `focus_asked[]`, `focus_answered[]`, `turn_count`, `tokens_used`, `topics_covered`, the current `question`, `reply` and `feedback`. Time left and the token budget are read from the `interviews` row. State is checkpointed to Postgres after each node by `langgraph-checkpoint-postgres` (thread id = interview id), so a dropped WebSocket or restarted server can resume. Turn ids are uuid5 of (interview id, turn index), so a re-run node cannot create a second turn.
+
+Branching is decided by the follow-up JSON (`next_action`), not free text, so it is deterministic and unit-testable with the fake LLM. Code has the last word: a follow-up past 2 per topic, or `harder` at L4 or after 3 questions on a topic, becomes `next_topic`. The judgement and the `action_taken` (`followup`, `harder`, `next_topic`, `clarify` or `skip`) are stored in the answer's `followup_json`, from which the report is built.
 
 ## 6. LLM layer (provider-agnostic)
 
@@ -122,9 +137,10 @@ class EmbeddingProvider(Protocol):
 ```
 
 - `LLM_PROVIDER` picks `gemini`, `deepseek` or `fake` (offline, canned replies). Embeddings come from Gemini with either real one, because DeepSeek has no embedding model, so both need `GEMINI_API_KEY`.
-- `LLM_BACKUPS` names services asked in turn when the first cannot answer (`fallback.py`): quota used up, or no reply. A reply that fails the schema twice still fails the step. With a backup, Gemini does not wait for its quota: it tries each key once, then hands over. Embeddings have no backup, because vectors from different models cannot be compared.
+- `LLM_BACKUPS` names services asked in turn when the first cannot answer (`fallback.py`): quota used up, or no reply. A reply that fails the schema twice still fails the step. With a backup, Gemini does not wait for its quota: it tries each key once, then hands over. For the prompts a candidate waits for (`question_gen`, `followup_decide`), every service but the last also gets only `LLM_INTERACTIVE_TIMEOUT_S` seconds (default 8). The request is then cancelled, logged in `llm_calls` as given up, and sent to the next service, which also gets those prompts for the next five minutes, so that a slow service costs one wait and not one per question. When no strong model answers in time, for example because the backup's quota for the minute is used up, the fast models are asked in the same order. A strong model whose request failed outright is left alone for two minutes, for every prompt. Scoring gets `LLM_SCORING_TIMEOUT_S` (default 45) from each strong model but the last, and never a fast one. Analysis is given its time. Embeddings have no backup, because vectors from different models cannot be compared.
 - `GeminiProvider` uses `google-genai` with `response_mime_type="application/json"` and `response_json_schema` (the Pydantic model's JSON Schema). `DeepSeekProvider` uses JSON mode, which enforces no schema, so the schema goes into the system prompt.
 - `checked_json` (`structured.py`) is the same for both: it validates the reply with Pydantic, asks once more with the validation error if it does not match, and records every attempt.
+- `LLM_THINKING_LEVEL` applies to every prompt. It is `low` in `.env.example` and `render.yaml`, which leaves interview calls about 150 to 200 output tokens, thinking included. Slow replies come from the service being busy, so a lower level for follow-ups would not make them faster.
 - Tiers: `fast` for summaries and parsing, `strong` for questions, follow-ups and scoring. Model IDs come from env.
 - Retries: up to 5 attempts with exponential backoff on 408/429/5xx and network errors. DeepSeek also retries replies it cut short itself, and gets 120 s for one reply with all its retries, because an interview turn is locked for 300 s.
 - Gemini's quota: the free tier takes a few prompts and embeds 100 texts a minute (requests hold 45). A refused request is sent again after the wait Gemini asks for, up to 5 times, or twice in an interview. Once the day's quota is used up it fails at once and says so.

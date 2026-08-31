@@ -13,7 +13,7 @@ from app.db.models import Interview, Turn
 from app.llm.provider import CallContext, LLMProvider, LLMResult, ModelTier
 from app.llm.schemas import RubricResult
 from app.runtime import Runtime
-from app.services.scoring import grade
+from app.services.scoring import answers, grade
 from evals.runners.report import Metric
 
 RUNS = 5
@@ -85,7 +85,7 @@ async def regrade(
                     select(Turn).where(Turn.interview_id == interview_id).order_by(Turn.idx)
                 )
             ).all()
-            if not any(turn.role == "candidate" for turn in turns):
+            if not answers(turns):
                 continue
             results = [(await grade(session, llm, interview, turns))[0] for _ in range(runs)]
         spreads.append(spread(interview_id, results))

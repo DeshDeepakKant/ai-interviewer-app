@@ -1,53 +1,76 @@
+import { ChevronLeft } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
+import { Link } from 'react-router'
 
-const SURFACES = {
-  /** What was read or written down. */
-  sheet: 'sheet p-(--pad)',
-  /** The one place on a page where the reader does something. */
-  act: 'act p-5 sm:p-7',
-  /** Settings and small print, straight on the page. */
-  ground: 'px-1 sm:px-2',
-}
-
+/** A titled panel. `actions` sit beside the title; `flush` lets a table or list reach the edges. */
 export function Section({
   title,
   note,
-  on = 'sheet',
+  actions,
+  flush = false,
+  id: anchor,
   className = '',
   children,
 }: {
   title: string
   note?: ReactNode
-  on?: keyof typeof SURFACES
+  actions?: ReactNode
+  flush?: boolean
+  id?: string
   className?: string
   children: ReactNode
 }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className={`${SURFACES[on]} ${className}`}>
-      <h2 id={id} className={on === 'ground' ? 'text-xl leading-snug' : 'text-2xl leading-tight'}>
-        {title}
-      </h2>
-      {note && <div className="mt-1 max-w-prose text-sm text-muted">{note}</div>}
-      <div className="mt-5 min-w-0">{children}</div>
+    <section id={anchor} aria-labelledby={id} className={`sheet scroll-mt-6 ${className}`}>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-(--pad) pt-(--pad)">
+        <div className="min-w-0">
+          <h2 id={id} className="text-[1.0625rem] leading-snug">
+            {title}
+          </h2>
+          {note && <div className="mt-1 max-w-prose text-sm text-muted">{note}</div>}
+        </div>
+        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      <div className={`min-w-0 pt-4 ${flush ? 'pb-1' : 'px-(--pad) pb-(--pad)'}`}>{children}</div>
     </section>
   )
 }
 
+/** The top of every page: where it leads back to, its name, and its main action. */
 export function PageHeader({
   title,
   documentTitle = title,
+  back,
+  actions,
   children,
 }: {
   title: string
   documentTitle?: string
+  back?: { to: string; label: string }
+  actions?: ReactNode
+  /** One line about the page, or its details. */
   children?: ReactNode
 }) {
   return (
-    <header className="px-1 pt-8 pb-7 sm:px-2 md:pt-10">
+    <header className="pb-6">
       <title>{`${documentTitle} · AI Interviewer`}</title>
-      <h1 className="text-3xl leading-[1.1] md:text-[2.5rem]">{title}</h1>
-      {children}
+      {back && (
+        <Link
+          to={back.to}
+          className="no-print -ml-1 mb-2 inline-flex items-center gap-1 rounded-chip px-1 text-sm font-[550] text-muted hover:text-ink"
+        >
+          <ChevronLeft aria-hidden="true" className="size-4" />
+          {back.label}
+        </Link>
+      )}
+      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl leading-tight">{title}</h1>
+          {children && <div className="mt-1.5 max-w-prose text-muted">{children}</div>}
+        </div>
+        {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
     </header>
   )
 }

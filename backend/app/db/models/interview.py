@@ -57,9 +57,13 @@ class Turn(Base):
     topic_id: Mapped[str] = mapped_column(String(32))
     topic: Mapped[str] = mapped_column(Text)
     difficulty: Mapped[str] = mapped_column(String(2))
+    # The rubric dimension a question was asked for; null on answers and in older interviews
+    focus: Mapped[str | None] = mapped_column(String(32))
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
-    # Never shown to the candidate: what a strong answer covers, and how an answer was judged
+    # What a strong answer covers. The candidate only ever sees the points they missed, see below
     expected_points: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # How an answer was judged. The candidate sees the points they covered and missed after each
+    # answer in practice mode, and with the level and the reason in the report of any interview
     followup_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     spoken: Mapped[bool] = mapped_column(default=False)
     stt_confidence: Mapped[float | None]
@@ -78,7 +82,14 @@ class Report(Base):
         ForeignKey("interviews.id", ondelete="CASCADE"), unique=True
     )
     recommendation: Mapped[str] = mapped_column(String(32))
+    headline: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(Text)
+    # [{text, turn_id}], each about something the candidate said
+    strengths: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    improvements: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    next_questions: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # [{dimension, reason}]
+    not_assessed: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     signals: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     decision: Mapped[str | None] = mapped_column(String(16))
     decided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))

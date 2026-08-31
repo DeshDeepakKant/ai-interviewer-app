@@ -1,13 +1,23 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { MAX_ANSWER_LENGTH } from '../api/ws'
 import { Button } from '../components/Button'
-import type { SpokenAnswer } from './useInterview'
-import { MicButton, MicStatus } from './MicControls'
+import { ConfirmAction } from '../components/ConfirmAction'
+import { MicStatus } from './MicControls'
+import { EXPLAIN, SKIP } from './quickAnswers'
+import type { Submission } from './useInterview'
 import { useHandsFree } from './useHandsFree'
 
 /** What any way of answering must support. Speaking only ever adds text to the box. */
 export interface AnswerInputProps {
-  onSubmit: (answer: SpokenAnswer) => void
+  onSubmit: (answer: Submission) => void
   /** The text so far, owned by the page so that it survives a lost connection. */
   draft: string
   onDraftChange: (text: string) => void
@@ -15,22 +25,20 @@ export interface AnswerInputProps {
   onDraftAppend: (text: string) => void
   /** Why an answer cannot be sent right now, or null if it can. */
   blocked: string | null
-  /** The question being answered. A transcript counts as spoken for its own question only. */
+  /** The question being answered, if there is one. */
   turnId: string | null
   /** Offer to speak the answer as well as type it. */
   voice?: boolean
   /** The question is being read out: the microphone must not take it for an answer. */
   muted?: boolean
+  /** Shown in the corner of this panel. */
+  camera?: ReactNode
 }
 
 /** How long a finished spoken answer waits to be sent, so that it can still be stopped. */
-export const AUTO_SEND_S = 5
-
-/** The answer in the box came from speech, and how sure the speech service was of the words. */
-interface Spoken {
-  turnId: string | null
-  confidence: number | null
-}
+const AUTO_SEND_S = 8
+/** Anything shorter is more likely a remark, such as "yes, I can answer that", than an answer. */
+const MIN_AUTO_SEND_WORDS = 8
 
 export function AnswerInput({
   onSubmit,
@@ -41,11 +49,12 @@ export function AnswerInput({
   turnId,
   voice = false,
   muted = false,
+  camera,
 }: AnswerInputProps) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
-  const [spoken, setSpoken] = useState<Spoken | null>(null)
-  const spokenNow = spoken !== null && spoken.turnId === turnId ? spoken : null
+  // There are spoken words in the box, and how sure the speech service was of them
+  const [spoken, setSpoken] = useState<{ confidence: number | null } | null>(null)
   // The question whose answer sounded finished
   const [doneFor, setDoneFor] = useState<string | null>(null)
   const mic = useHandsFree({
@@ -55,9 +64,7 @@ export function AnswerInput({
     onHeard: (heard, confidence) => {
       onDraftAppend(heard)
       setSpoken((previous) => ({
-        turnId,
-        confidence:
-          previous?.turnId === turnId ? lowest(previous.confidence, confidence) : confidence,
+        confidence: previous ? lowest(previous.confidence, confidence) : confidence,
       }))
     },
     onDone: () => setDoneFor(turnId),
@@ -66,7 +73,8 @@ export function AnswerInput({
   const remaining = MAX_ANSWER_LENGTH - draft.length
   const busy = mic.busy || mic.phase === 'speaking'
   const canSend = text !== '' && blocked === null && !busy && remaining >= 0
-  const finishing = turnId !== null && doneFor === turnId && spokenNow !== null && canSend
+  const finished = turnId !== null && doneFor === turnId && spoken !== null && canSend
+  const longEnough = text.split(/\s+/).length >= MIN_AUTO_SEND_WORDS
 
   // The Begin button, which had the focus, is gone by now
   useEffect(() => box.current?.focus(), [])
@@ -76,15 +84,21 @@ export function AnswerInput({
 
   const send = () => {
     if (!canSend) return
-    onSubmit({
-      text,
-      spoken: spokenNow !== null,
-      stt_confidence: spokenNow?.confidence ?? null,
-    })
+    onSubmit({ text, spoken: spoken !== null, stt_confidence: spoken?.confidence ?? null })
     setSpoken(null)
     setDoneFor(null)
   }
-  const sendingIn = useCountdown(finishing ? AUTO_SEND_S : null, send)
+  const sendingIn = useCountdown(finished && longEnough ? AUTO_SEND_S : null, send)
+  const explain = () => {
+    onSubmit({ text: EXPLAIN, spoken: false, stt_confidence: null, keepDraft: true })
+    setDoneFor(null)
+  }
+  const skip = () => {
+    onSubmit({ text: SKIP, spoken: false, stt_confidence: null })
+    setSpoken(null)
+    setDoneFor(null)
+    box.current?.focus()
+  }
   const onFormSubmit = (event: FormEvent) => {
     event.preventDefault()
     send()
@@ -97,14 +111,27 @@ export function AnswerInput({
   }
 
   return (
-    <form onSubmit={onFormSubmit}>
-      <label htmlFor={id} className="px-1 font-[600]">
-        Your answer
-      </label>
+    <form onSubmit={onFormSubmit} className="flex flex-1 flex-col">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <label htmlFor={id} className="mb-3 block text-[1.0625rem] font-[620]">
+            Your answer
+          </label>
+          {voice && (
+            <MicStatus
+              mic={mic}
+              spoken={spoken !== null}
+              reading={muted}
+              waiting={blocked === null}
+            />
+          )}
+        </div>
+        {camera}
+      </div>
       <textarea
         ref={box}
         id={id}
-        rows={7}
+        rows={6}
         maxLength={MAX_ANSWER_LENGTH}
         value={draft}
         aria-describedby={`${id}-hint`}
@@ -116,29 +143,58 @@ export function AnswerInput({
           if (!event.target.value.trim()) setSpoken(null)
         }}
         onKeyDown={onKeyDown}
-        className="mt-2 block field-sizing-content max-h-[60vh] min-h-40 w-full resize-y rounded-control border border-edge bg-field px-4 py-3 text-lg leading-relaxed text-field-ink"
+        className="mt-4 block min-h-40 w-full flex-1 resize-y rounded-control border border-edge bg-field px-4 py-3 text-base leading-relaxed text-field-ink lg:max-h-96 lg:resize-none"
       />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button type="submit" variant="primary" busy={!canSend}>
           Send answer
         </Button>
-        {voice && <MicButton mic={mic} />}
-        <p id={`${id}-hint`} className="px-2 text-sm text-muted">
-          {blocked ??
-            (busy ? 'You can send once your words are in the box.' : 'Ctrl or ⌘ + Enter also sends.')}
-          {remaining < 0
-            ? ` ${-remaining} characters over the limit. Shorten it to send.`
-            : remaining <= 500 && ` ${remaining} characters left.`}
-        </p>
+        <Button busy={blocked !== null || busy} onClick={explain}>
+          Explain the question
+        </Button>
+        {blocked === null && (text || busy) ? (
+          <ConfirmAction
+            trigger="Skip question"
+            question="Skip this question?"
+            detail="What you have written or said for it is deleted."
+            confirm="Skip it"
+            cancel="Keep answering"
+            onOpen={() => setDoneFor(null)}
+            onConfirm={() => {
+              skip()
+              return Promise.resolve()
+            }}
+          />
+        ) : (
+          <Button busy={blocked !== null} onClick={skip}>
+            Skip question
+          </Button>
+        )}
       </div>
-      {voice && (
-        <MicStatus
-          mic={mic}
-          spoken={spokenNow !== null}
-          sendingIn={sendingIn}
-          onKeepEditing={() => setDoneFor(null)}
-        />
-      )}
+      {/* Under the buttons, so that they stay where they are when this changes */}
+      <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 ${finished ? 'mt-3' : ''}`}>
+        {/* Always mounted, so that each change inside it is announced */}
+        <p role="status" className="font-[600]">
+          {finished &&
+            (longEnough ? 'Sounds like you have finished.' : 'Press Send when you are done.')}
+        </p>
+        {sendingIn !== null && (
+          <>
+            {/* Shown, not read out every second */}
+            <p className="text-muted tabular-nums">Sending in {sendingIn} s. Speak to add more.</p>
+            <Button size="sm" onClick={() => setDoneFor(null)}>
+              Keep editing
+            </Button>
+          </>
+        )}
+      </div>
+      <p id={`${id}-hint`} className="mt-3 text-sm text-muted">
+        {blocked ??
+          (busy ? 'You can send once your words are in the box.' : 'Ctrl or ⌘ + Enter also sends.')}
+        {remaining < 0
+          ? ` ${-remaining} characters over the limit. Shorten it to send.`
+          : remaining <= 500 && ` ${remaining} characters left.`}
+      </p>
     </form>
   )
 }

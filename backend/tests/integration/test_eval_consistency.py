@@ -39,10 +39,10 @@ async def test_regrading_writes_no_scores_and_bills_no_interview(
 
     spreads = await consistency.regrade(runtime, [outcome.interview_id], runs=3)
 
-    assert [item.std_by_dimension for item in spreads] == [
-        {"code_understanding": 0.0, "design_reasoning": 0.0}
-    ]
-    assert spreads[0].recommendations == ["mixed"] * 3
+    [spread] = spreads
+    scored = await session.scalars(select(Score.dimension))
+    assert spread.std_by_dimension == dict.fromkeys(scored, 0.0)
+    assert spread.recommendations == ["mixed"] * 3
     assert await session.scalar(select(func.count()).select_from(Score)) == scores_before
     billed_after = await session.scalar(
         select(func.count()).where(LLMCall.interview_id == outcome.interview_id)

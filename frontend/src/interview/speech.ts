@@ -8,7 +8,8 @@ export const PAUSE_MS = 1500
 /** This much silence after speaking means the answer may be finished. */
 export const DONE_MS = 5000
 const START_MS = 200
-const MIN_LEVEL = 0.015
+/** Anything quieter than this is never speech. */
+export const MIN_LEVEL = 0.015
 const OVER_NOISE = 3
 
 export type SpeechEvent = 'started' | 'paused' | 'done' | null
@@ -52,4 +53,11 @@ export function createSpeechDetector() {
       loud = quiet = 0
     },
   }
+}
+
+/** The loudness of a stretch of sound, from 0 to 1. */
+export function loudness(samples: Float32Array): number {
+  let sum = 0
+  for (const sample of samples) sum += sample * sample
+  return Math.sqrt(sum / samples.length)
 }

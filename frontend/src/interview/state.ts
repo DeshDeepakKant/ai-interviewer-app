@@ -2,6 +2,8 @@
 import { isOver } from '../api/queries'
 import type { CodeRef, Difficulty, InterviewDetail, Turn } from '../api/types'
 import type { FeedbackMessage, QuestionMessage, ServerMessage } from '../api/ws'
+import { formatCodeRef } from '../lib/codeRef'
+import { isQuickAnswer } from './quickAnswers'
 
 export interface Exchange {
   /** Id of the question's turn. The server may send a question again; this is how we know. */
@@ -10,6 +12,8 @@ export interface Exchange {
   topic: string | null
   difficulty: Difficulty | null
   citations: CodeRef[]
+  /** Asked about the same lines as the question before it, so it has no number of its own. */
+  followup: boolean
   answer: string | null
   feedback: Pick<FeedbackMessage, 'covered_points' | 'missing_points'> | null
 }
@@ -37,7 +41,8 @@ export type InterviewEvent =
   | { type: 'received'; message: ServerMessage; at: number }
   | { type: 'draft-changed'; text: string }
   | { type: 'draft-appended'; text: string }
-  | { type: 'answered'; turnId: string; text: string }
+  /** `keepDraft` when what was sent did not come from the answer box. */
+  | { type: 'answered'; turnId: string; text: string; keepDraft?: boolean }
   | { type: 'ended' }
 
 export const initialState: InterviewState = {
@@ -78,7 +83,7 @@ export function reduce(state: InterviewState, event: InterviewEvent): InterviewS
     case 'answered':
       return {
         ...state,
-        draft: '',
+        draft: event.keepDraft ? state.draft : '',
         error: null,
         exchanges: update(state.exchanges, event.turnId, { answer: event.text }),
       }
@@ -102,9 +107,10 @@ function receive(state: InterviewState, message: ServerMessage, at: number): Int
     case 'question':
       return {
         ...state,
-        // A question we already have is the server repeating itself after a reconnect
+        // A question we already have is the server repeating itself after a reconnect. It knows
+        // for sure whether this is a follow-up; the saved transcript does not say.
         exchanges: state.exchanges.some(({ turnId }) => turnId === message.turn_id)
-          ? state.exchanges
+          ? update(state.exchanges, message.turn_id, { followup: message.followup })
           : [...state.exchanges, fromQuestion(message)],
         error: null,
       }
@@ -149,7 +155,7 @@ function returnAnswer(state: InterviewState): InterviewState {
   if (!last || last.answer === null) return state
   return {
     ...state,
-    draft: state.draft || last.answer,
+    draft: state.draft || (isQuickAnswer(last.answer) ? '' : last.answer),
     exchanges: update(state.exchanges, last.turnId, { answer: null }),
   }
 }
@@ -168,6 +174,7 @@ export function toExchanges(turns: Turn[]): Exchange[] {
         topic: turn.topic,
         difficulty: turn.difficulty,
         citations: turn.citations,
+        followup: last !== undefined && isFollowup(turn, last),
         answer: null,
         feedback: null,
       })
@@ -178,6 +185,25 @@ export function toExchanges(turns: Turn[]): Exchange[] {
   return exchanges
 }
 
+/** The saved transcript does not mark follow-ups, but they keep the topic and the cited lines. */
+function isFollowup(turn: Turn, previous: Exchange): boolean {
+  const lines = (citations: CodeRef[]) => citations.map(formatCodeRef).join('\n')
+  return turn.topic === previous.topic && lines(turn.citations) === lines(previous.citations)
+}
+
+export interface Numbered extends Exchange {
+  /** Follow-ups share the number of the question they follow. */
+  number: number
+}
+
+export function withNumbers(exchanges: Exchange[]): Numbered[] {
+  let number = 0
+  return exchanges.map((exchange) => {
+    if (!exchange.followup || number === 0) number += 1
+    return { ...exchange, number }
+  })
+}
+
 /** Takes the saved transcript, keeping what only this page knows: feedback and unsaved answers. */
 function merge(local: Exchange[], saved: Exchange[]): Exchange[] {
   const savedIds = new Set(saved.map(({ turnId }) => turnId))
@@ -185,7 +211,12 @@ function merge(local: Exchange[], saved: Exchange[]): Exchange[] {
     ...saved.map((exchange) => {
       const known = local.find(({ turnId }) => turnId === exchange.turnId)
       if (!known) return exchange
-      return { ...exchange, answer: exchange.answer ?? known.answer, feedback: known.feedback }
+      return {
+        ...exchange,
+        followup: known.followup,
+        answer: exchange.answer ?? known.answer,
+        feedback: known.feedback,
+      }
     }),
     ...local.filter(({ turnId }) => !savedIds.has(turnId)),
   ]
@@ -197,6 +228,7 @@ const fromQuestion = (message: QuestionMessage): Exchange => ({
   topic: message.topic,
   difficulty: message.difficulty,
   citations: message.citations,
+  followup: message.followup,
   answer: null,
   feedback: null,
 })

@@ -1,7 +1,5 @@
 import type { Decision, Dimension, Recommendation } from '../api/types'
 
-export const MAX_SCORE = 4
-
 /** Every dimension of the rubric, in the order the report shows them. */
 export const DIMENSIONS: { key: Dimension; title: string; asks: string }[] = [
   {
@@ -46,3 +44,6 @@ export const DECISIONS: { value: Decision; title: string; done: string }[] = [
 
 export const decisionLabel = (decision: Decision) =>
   DECISIONS.find(({ value }) => value === decision)?.done ?? decision
+
+export const dimensionTitle = (dimension: Dimension) =>
+  DIMENSIONS.find(({ key }) => key === dimension)?.title ?? dimension

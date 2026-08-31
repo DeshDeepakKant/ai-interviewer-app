@@ -1,15 +1,21 @@
 import type { Repo } from '../api/types'
 import { CodeRefList } from '../components/CodeRef'
-import type { Exchange } from './state'
+import type { Exchange, Numbered } from './state'
 
 type LinkedRepo = Pick<Repo, 'url' | 'commit_sha'> | null
 
-export function Transcript({ exchanges, repo }: { exchanges: Exchange[]; repo: LinkedRepo }) {
+export const questionLabel = ({ number, followup }: Numbered) =>
+  followup ? `Follow-up to question ${number}` : `Question ${number}`
+
+export function Transcript({ exchanges, repo }: { exchanges: Numbered[]; repo: LinkedRepo }) {
   return (
     <ol className="divide-y divide-rule">
       {exchanges.map((exchange) => (
-        <li key={exchange.turnId} className="space-y-4 py-7 first:pt-0 last:pb-0">
-          <p className="max-w-prose text-lg leading-snug font-[550]">{exchange.question}</p>
+        <li key={exchange.turnId} className="space-y-3 py-6 first:pt-0 last:pb-0">
+          <div>
+            <p className="text-sm text-muted">{questionLabel(exchange)}</p>
+            <p className="mt-0.5 max-w-prose leading-snug font-[600]">{exchange.question}</p>
+          </div>
           <CodeRefList label="Code cited" values={exchange.citations} repo={repo} />
           {exchange.answer !== null && (
             <div className="answer">

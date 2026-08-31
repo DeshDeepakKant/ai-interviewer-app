@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../api/errors'
-import { createSpeechDetector, TICK_MS } from './speech'
+import { DeviceError, openMicrophone, type Microphone } from './devices'
+import { createSpeechDetector, loudness, TICK_MS } from './speech'
 import { transcribe } from './voiceApi'
 
 /** Recordings are cut here even without a pause. */
@@ -10,8 +11,6 @@ const IDLE_SEGMENT_MS = 20_000
 /** The server takes recordings up to 10 MB. */
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024
 const BITS_PER_SECOND = 64_000
-// Formats the server accepts, best first. Browsers differ: Safari records only MP4.
-const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
 
 export type MicPhase = 'off' | 'starting' | 'listening' | 'speaking'
 
@@ -27,12 +26,6 @@ interface Options {
   onDone: () => void
 }
 
-interface Mic {
-  stream: MediaStream
-  analyser: AnalyserNode
-  mimeType: string
-}
-
 /**
  * Answering by voice without pressing anything: the microphone stays on, notices when the
  * candidate starts and stops speaking, and writes down each stretch of speech at its pauses.
@@ -40,7 +33,7 @@ interface Mic {
 export function useHandsFree(options: Options) {
   const { enabled, turnId, listening } = options
   const [wanted, setWanted] = useState(true)
-  const [mic, setMic] = useState<Mic | null>(null)
+  const [mic, setMic] = useState<Microphone | null>(null)
   const [speaking, setSpeaking] = useState(false)
   const [pending, setPending] = useState(0)
   const [heardNothing, setHeardNothing] = useState(false)
@@ -88,47 +81,28 @@ export function useHandsFree(options: Options) {
   useEffect(() => {
     if (!enabled || !wanted) return
     let stopped = false
-    let stream: MediaStream | null = null
-    let context: AudioContext | null = null
-    const release = () => {
-      stream?.getTracks().forEach((track) => track.stop())
-      if (context && context.state !== 'closed') void context.close()
-    }
-    const fail = (message: string) => {
-      release()
-      setProblem(message)
+    let opened: Microphone | null = null
+    const fail = (problem: unknown) => {
+      setProblem(problem instanceof DeviceError ? problem.message : problem)
       setWanted(false)
     }
     const open = async () => {
-      const mimeType =
-        typeof MediaRecorder !== 'undefined' && 'mediaDevices' in navigator
-          ? TYPES.find((type) => MediaRecorder.isTypeSupported(type))
-          : undefined
-      if (!mimeType || typeof AudioContext === 'undefined') {
-        return fail('This browser cannot record audio on this page. Type your answer instead.')
-      }
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true },
-        })
+        opened = await openMicrophone()
       } catch (error) {
-        if (!stopped) fail(microphoneProblem(error))
+        if (!stopped) fail(error)
         return
       }
-      context = new AudioContext()
-      // Without a click on this page since it loaded, the browser keeps audio asleep
-      await Promise.race([context.resume(), new Promise((done) => setTimeout(done, 500))])
-      if (stopped) return release()
-      if (context.state !== 'running') return fail('Press “Turn mic on” to start listening.')
-      const analyser = context.createAnalyser()
-      context.createMediaStreamSource(stream).connect(analyser)
-      setMic({ stream, analyser, mimeType })
+      if (stopped) return opened.close()
+      if (opened.awake) return setMic(opened)
+      opened.close()
+      fail('Press “Turn mic on” to start listening.')
     }
     void open()
     return () => {
       stopped = true
       setMic(null)
-      release()
+      opened?.close()
     }
   }, [enabled, wanted])
 
@@ -176,6 +150,8 @@ export function useHandsFree(options: Options) {
   return {
     on,
     phase,
+    /** To show how loud it is. Null while it is off or not listening. */
+    analyser: mic && listening ? mic.analyser : null,
     busy: pending > 0,
     heardNothing,
     problem,
@@ -193,7 +169,7 @@ interface Segment {
   stop: () => void
 }
 
-function recordSegment(mic: Mic, onSpeech: (audio: Blob) => void): Segment {
+function recordSegment(mic: Microphone, onSpeech: (audio: Blob) => void): Segment {
   const recorder = new MediaRecorder(mic.stream, {
     mimeType: mic.mimeType,
     audioBitsPerSecond: BITS_PER_SECOND,
@@ -217,25 +193,5 @@ function recordSegment(mic: Mic, onSpeech: (audio: Blob) => void): Segment {
   return segment
 }
 
-function loudness(samples: Float32Array): number {
-  let sum = 0
-  for (const sample of samples) sum += sample * sample
-  return Math.sqrt(sum / samples.length)
-}
-
 const mayPass = (error: unknown) =>
   error instanceof ApiError && (error.status === 0 || error.status === 429 || error.status >= 500)
-
-function microphoneProblem(error: unknown): string {
-  const name = error instanceof DOMException ? error.name : ''
-  if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Microphone access was refused. To speak, allow the microphone for this site in your browser’s settings. You can type your answer instead.'
-  }
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-    return 'No microphone was found. Type your answer instead.'
-  }
-  if (name === 'NotReadableError') {
-    return 'The microphone is in use by another app, or could not be started. Type your answer instead.'
-  }
-  return 'The microphone could not be started. Type your answer instead.'
-}

@@ -2,7 +2,7 @@
  * Messages on `/api/v1/interviews/{id}/ws`. OpenAPI does not describe WebSockets, so this file
  * mirrors the "WebSocket" section of backend/app/api/schemas.py by hand. Change them together.
  */
-import type { CodeRef, Difficulty } from './types'
+import type { CodeRef, Difficulty, Dimension } from './types'
 
 export interface AuthMessage {
   type: 'auth'
@@ -31,6 +31,9 @@ export interface QuestionMessage {
   citations: CodeRef[]
   topic: string
   difficulty: Difficulty
+  focus: Dimension | null
+  /** Asked about the same lines as the question before it. */
+  followup: boolean
 }
 
 export interface StatusMessage {

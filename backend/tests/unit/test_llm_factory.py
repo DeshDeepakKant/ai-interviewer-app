@@ -127,11 +127,13 @@ def test_backups_are_built_with_their_own_models_behind_the_provider(
         llm_provider="gemini",
         llm_backups={"groq": {"fast": "a-model", "strong": "another-model"}},
         groq_api_key="their-key",
+        llm_interactive_timeout_s=7,
         **KEYS,
     )
     llm = build_llm(settings, Recorder())
     assert isinstance(llm, FallbackProvider)
-    first, backup = *llm._first, llm._last
+    assert (llm._interactive_timeout_s, llm._scoring_timeout_s) == (7, 45)
+    first, backup = llm._providers
     assert isinstance(first, GeminiProvider)
     assert first._quota_waits == 0  # the backup answers instead of waiting
     assert isinstance(backup, DeepSeekProvider)

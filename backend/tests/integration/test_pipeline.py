@@ -133,6 +133,8 @@ async def test_analysis_stores_code_authorship_and_claims(
     assert (supported.status, unverified.status) == ("supported", "unverified")
     assert supported.evidence[0]["path"] == "src/notes/cache.py"
     assert unverified.evidence == []
+    assert supported.note == "The code contains what this claim describes."
+    assert unverified.note == "Nothing in the code shows Kubernetes or Terraform."
 
 
 @pytest.mark.parametrize(
