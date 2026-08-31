@@ -1,6 +1,6 @@
 """The interview as a LangGraph state machine, checkpointed to Postgres after every step.
 
-    plan -> ask -> await_answer -> evaluate -+-> follow_up -> await_answer
+    plan -> ask -> await_answer -> evaluate -+-> follow_up -> await_answer   (or a clarification)
              ^                               +-> ask   (harder question, or next topic)
              +-------------------------------+-> wrap  (topics, time or budget used up)
 
@@ -25,16 +25,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Interview, Turn
 from app.llm.provider import CallContext
+from app.llm.schemas import FollowupDecision
 from app.runtime import Runtime
+from app.services.interview.focus import choose_focus
 from app.services.interview.followups import (
+    OPENING_LEVEL,
     decide_action,
     harder,
+    is_skip,
     judge_answer,
     opening_difficulty,
+    skipped,
+    without_repeat,
 )
 from app.services.interview.inputs import load_project_inputs
 from app.services.interview.planner import Topic, plan_topics
-from app.services.interview.questions import generate_question, relevant_chunks
+from app.services.interview.questions import generate_question, relevant_chunks, spoken
 
 # With less time than this, another question could not be answered properly
 MIN_TIME_FOR_QUESTION_S = 30
@@ -48,6 +54,8 @@ class Question(TypedDict):
     expected_points: list[str]
     topic: str
     difficulty: str
+    focus: str | None  # the rubric dimension it is for
+    followup: bool  # about the same lines as the question before it
 
 
 class Reply(TypedDict):
@@ -66,13 +74,19 @@ class Feedback(TypedDict):
 
 
 class State(TypedDict, total=False):
-    """JSON-compatible only, so checkpoints stay readable across code changes."""
+    """JSON-compatible only, so checkpoints stay readable across code changes.
+
+    An interview that began before a key was added goes on without it: read those with .get().
+    """
 
     topics: list[Topic]
     position: int
     difficulty: str
     questions_on_topic: int
     followups_used: int
+    clarifications: int  # of the current question. Added later, like the two below
+    focus_asked: list[str]  # the dimension of every question, follow-ups left out
+    focus_answered: list[str]  # the dimension of every answer
     turn_count: int
     tokens_used: int
     topics_covered: int
@@ -170,8 +184,9 @@ class InterviewEngine:
             await self._graph.ainvoke(None, config, durability="sync")
         snapshot = await self._graph.aget_state(config)
         state = cast(State, snapshot.values)
+        question = state.get("question") if snapshot.next else None
         return Step(
-            question=state.get("question") if snapshot.next else None,
+            question=_complete(question) if question else None,
             feedback=state.get("feedback"),
             ended=not snapshot.next,
         )
@@ -191,9 +206,12 @@ class InterviewEngine:
         return State(
             topics=topics,
             position=0,
-            difficulty="L1",
+            difficulty=OPENING_LEVEL,
             questions_on_topic=0,
             followups_used=0,
+            clarifications=0,
+            focus_asked=[],
+            focus_answered=[],
             turn_count=0,
             tokens_used=0,
             topics_covered=0,
@@ -208,20 +226,27 @@ class InterviewEngine:
             ]
             position, difficulty = state["position"], state["difficulty"]
             on_topic, tokens = state["questions_on_topic"], state["tokens_used"]
+            focus_asked = state.get("focus_asked", [])
             while position < len(state["topics"]) and self._may_continue(interview, tokens):
                 topic = state["topics"][position]
+                focus = choose_focus(
+                    has_claim=topic["claim"] is not None,
+                    asked=focus_asked,
+                    answered=state.get("focus_answered", []),
+                )
                 chunks = await relevant_chunks(session, self._runtime.embeddings, topic)
                 await session.commit()
                 asked = await generate_question(
                     self._runtime.llm,
                     topic,
+                    focus,
                     difficulty,
                     chunks,
                     previous,
                     CallContext(interview_id=interview.id),
                 )
                 if asked is None:
-                    position, on_topic, difficulty = position + 1, 0, "L1"
+                    position, on_topic, difficulty = position + 1, 0, OPENING_LEVEL
                     continue
                 question = Question(
                     turn_id=str(_turn_id(interview.id, state["turn_count"])),
@@ -230,6 +255,8 @@ class InterviewEngine:
                     expected_points=asked.question.expected_points,
                     topic=topic["title"],
                     difficulty=difficulty,
+                    focus=focus,
+                    followup=False,
                 )
                 await self._save_question(session, interview.id, state, question, topic["id"])
                 return State(
@@ -238,6 +265,8 @@ class InterviewEngine:
                     difficulty=difficulty,
                     questions_on_topic=on_topic + 1,
                     followups_used=state["followups_used"] if on_topic else 0,
+                    clarifications=0,
+                    focus_asked=[*focus_asked, focus],
                     turn_count=state["turn_count"] + 1,
                     tokens_used=tokens + asked.tokens,
                 )
@@ -275,78 +304,109 @@ class InterviewEngine:
             await session.execute(insert(Turn).values(**turn).on_conflict_do_nothing())
             await session.commit()
 
-            asked = [t.text for t in await session.scalars(_turns(interview.id, "interviewer"))]
-            await session.commit()
-            result = await judge_answer(
-                self._runtime.llm,
-                question=question["text"],
-                expected_points=question["expected_points"],
-                claim=topic["claim"],
-                answer=reply["text"],
-                followups_used=state["followups_used"],
-                time_left_s=time_left_s(interview, self._now()),
-                asked=asked,
-                context=CallContext(interview_id=interview.id),
-            )
-            decision = result.data
-            tokens = state["tokens_used"] + result.tokens_in + result.tokens_out
+            decision, tokens = await self._judge(session, interview, state, topic, reply)
             action = decide_action(
                 decision,
                 followups_used=state["followups_used"],
                 questions_on_topic=state["questions_on_topic"],
                 difficulty=state["difficulty"],
+                clarifications=state.get("clarifications", 0),
+                answer_words=len(reply["text"].split()),
             )
+            if action == "skip":
+                decision = skipped(question["expected_points"], topic["claim"])
             saved = await session.get_one(Turn, turn["id"])
             saved.followup_json = decision.model_dump() | {"action_taken": action}
 
-            update = State(
-                turn_count=state["turn_count"] + 1,
-                tokens_used=tokens,
-                followup_text=None,
-                feedback=Feedback(
+            update = State(turn_count=state["turn_count"] + 1, tokens_used=tokens)
+            update["followup_text"] = None
+            # Somebody who only asked what was meant has not answered yet
+            update["feedback"] = None
+            if action != "clarify":
+                update["feedback"] = Feedback(
                     turn_id=question["turn_id"],
                     covered_points=decision.covered_points,
                     missing_points=decision.missing_points,
-                ),
-            )
+                )
+            focus = question.get("focus")
+            if focus and action not in ("clarify", "skip"):
+                update["focus_answered"] = [*state.get("focus_answered", []), focus]
+
             out_of_budget = not self._may_continue(interview, tokens)
-            if action == "next_topic" or out_of_budget:
+            if action in ("next_topic", "skip") or out_of_budget:
                 covered = state["topics_covered"] + 1
                 interview.topics_covered = covered
                 update["topics_covered"] = covered
                 update["position"] = state["position"] + 1
                 update["questions_on_topic"] = 0
                 update["followups_used"] = 0
-                update["difficulty"] = opening_difficulty(state["difficulty"])
+                update["difficulty"] = opening_difficulty(state["difficulty"], decision.depth)
                 last = update["position"] >= len(state["topics"])
                 update["next_step"] = "wrap" if last or out_of_budget else "ask"
             elif action == "harder":
                 update["difficulty"] = harder(state["difficulty"])
                 update["next_step"] = "ask"
             else:
-                update["followup_text"] = decision.followup_question
+                clarified = state.get("clarifications", 0) + 1 if action == "clarify" else 0
+                update["clarifications"] = clarified
+                update["followup_text"] = spoken(decision.followup_question or "")
                 update["next_step"] = "follow_up"
             await session.commit()
         return update
 
+    async def _judge(
+        self,
+        session: AsyncSession,
+        interview: Interview,
+        state: State,
+        topic: Topic,
+        reply: Reply,
+    ) -> tuple[FollowupDecision, int]:
+        """The judgement of an answer, and the tokens the interview has used by then."""
+        question = state["question"]
+        assert question is not None  # noqa: S101  routing guarantees it
+        if is_skip(reply["text"]):  # nothing to judge, so the next question comes at once
+            return skipped(question["expected_points"], topic["claim"]), state["tokens_used"]
+        turns = list(await session.scalars(_turns(interview.id, "interviewer")))
+        await session.commit()
+        result = await judge_answer(
+            self._runtime.llm,
+            question=question["text"],
+            expected_points=question["expected_points"],
+            claim=topic["claim"],
+            answer=reply["text"],
+            followups_used=state["followups_used"],
+            time_left_s=time_left_s(interview, self._now()),
+            asked=[turn.text for turn in turns],
+            context=CallContext(interview_id=interview.id),
+        )
+        decision = without_repeat(
+            result.data, [turn.text for turn in turns if turn.topic == question["topic"]]
+        )
+        return decision, state["tokens_used"] + result.tokens_in + result.tokens_out
+
     async def _follow_up(self, state: State, config: RunnableConfig) -> State:
-        """Ask the follow-up that came with the judgement, about the same lines of code."""
+        """Ask what came with the judgement, about the same lines of code.
+
+        That is a follow-up, or the same question in simpler words, which uses up no follow-up.
+        """
         original = state["question"]
         assert original is not None  # noqa: S101  routing guarantees it
         topic = state["topics"][state["position"]]
         async with self._runtime.session_factory() as session:
             interview = await self._interview(session, config)
             question = Question(
-                **original
+                **_complete(original)
                 | {
                     "turn_id": str(_turn_id(interview.id, state["turn_count"])),
                     "text": state["followup_text"] or "",
+                    "followup": True,
                 }
             )
             await self._save_question(session, interview.id, state, question, topic["id"])
         return State(
             question=question,
-            followups_used=state["followups_used"] + 1,
+            followups_used=state["followups_used"] + (0 if state.get("clarifications") else 1),
             turn_count=state["turn_count"] + 1,
         )
 
@@ -386,6 +446,7 @@ class InterviewEngine:
             "topic_id": topic_id,
             "topic": question["topic"],
             "difficulty": question["difficulty"],
+            "focus": question["focus"],
         }
         row = insert(Turn).values(
             id=UUID(question["turn_id"]),
@@ -401,6 +462,11 @@ class InterviewEngine:
 
 def _config(interview_id: UUID) -> RunnableConfig:
     return {"configurable": {"thread_id": str(interview_id)}}
+
+
+def _complete(question: Question) -> Question:
+    """A question from a checkpoint, which may be older than the last two keys."""
+    return Question(**{"focus": None, "followup": False} | question)
 
 
 def _turn_id(interview_id: UUID, idx: int) -> UUID:

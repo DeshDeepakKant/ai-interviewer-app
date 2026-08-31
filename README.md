@@ -5,8 +5,8 @@ linked GitHub repos (read-only, never running their code), asks questions ground
 lines the candidate wrote, adapts to the answers, and writes a rubric-scored report that a human
 reviewer reads. **It recommends; it never rejects anyone.** Only a reviewer records a decision.
 
-**Try it:** https://ai-interviewer-dpfz.onrender.com, in demo mode with canned AI answers. It sleeps
-when nobody uses it, so the first visit can take a minute or two. How it is hosted:
+**Try it:** https://ai-interviewer-dpfz.onrender.com. It sleeps when nobody uses it, so the first
+visit can take a minute or two. How it is hosted:
 [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## How it works
@@ -20,10 +20,14 @@ when nobody uses it, so the first visit can take a minute or two. How it is host
    the reviewer.
 3. **Interview.** A LangGraph state machine picks topics from the resume claims and the code the
    candidate wrote, asks questions that must cite `file:line` ranges that exist, judges each answer
-   and follows up, goes deeper or moves on. Typed or spoken (speech-to-text, then the candidate
-   checks the transcript before sending). A practice mode shows feedback after each answer.
+   and follows up, goes deeper or moves on. Each question is for one of the five rubric areas, so
+   the areas are covered in turn. "Explain the question" and "skip" are understood as requests, not
+   judged as answers. Typed or spoken (speech-to-text). A practice mode shows feedback after each
+   answer.
 4. **Report.** Each rubric dimension gets a 1–4 score with a quote from the candidate's own answer
-   and a code reference, both checked to exist. Authorship and injection signals are shown to the
+   and a code reference, both checked to exist, or the reason why it could not be scored. Then an
+   overall score, strengths, what to improve, and every question with its answer and what the
+   answer covered and missed. Authorship and injection signals are shown to the
    reviewer and never change a score. Reviewers can add their own scores beside the AI's and record
    the decision.
 

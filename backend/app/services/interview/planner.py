@@ -1,14 +1,20 @@
 """Topic planning. Pure and deterministic: the same inputs always give the same plan."""
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import zip_longest
+from pathlib import PurePosixPath
 from textwrap import shorten
 from typing import Literal, TypedDict
 
-SECONDS_PER_TOPIC = 300
-MIN_TOPICS = 2
-MAX_TOPICS = 8
+from app.services.repo_analyzer.hotspots import is_markup, role_of
+
+SECONDS_PER_TOPIC = 150
+MIN_TOPICS = 5
+MAX_TOPICS = 10
+# Claims asked about before the first topic about code. Further ones take turns with it.
+CLAIMS_FIRST = 3
 MAX_TITLE = 80
 MIN_AUTHORED_SHARE = 0.5
 
@@ -28,7 +34,7 @@ class Topic(TypedDict):
 @dataclass(frozen=True)
 class ClaimInput:
     text: str
-    supported: bool
+    supported: bool  # by the code, wholly or partly
     chunk_ids: list[str]  # evidence, limited to chunks the candidate wrote
 
 
@@ -58,13 +64,31 @@ def plan_topics(projects: Sequence[ProjectInput], time_limit_s: int) -> list[Top
     per_project = [_project_topics(project) for project in projects]
     in_turn = [topic for row in zip_longest(*per_project) for topic in row if topic is not None]
     chosen = in_turn[: topic_count(time_limit_s)]
+    names = {project.project_id: project.name for project in projects}
     for number, topic in enumerate(chosen, start=1):
         topic["id"] = f"t{number}"
+        if len(projects) > 1:
+            topic["title"] = f"{names[topic['project_id']]}: {topic['title']}"
     return chosen
 
 
+def interview_order(hotspots: Sequence[HotspotInput]) -> list[HotspotInput]:
+    """Logic first; pages, sample data and settings only once there is nothing else.
+
+    Within each of the two groups, no file comes up twice before all have come up once.
+    """
+    used: Counter[tuple[bool, str]] = Counter()
+    keys = []
+    for rank, hotspot in enumerate(hotspots):
+        role = role_of(hotspot.path)
+        last = role == "support" or is_markup(hotspot.path, hotspot.name)
+        keys.append((last, used[last, hotspot.path], role != "logic", role == "support", rank))
+        used[last, hotspot.path] += 1
+    return [hotspots[key[-1]] for key in sorted(keys)]
+
+
 def _project_topics(project: ProjectInput) -> list[Topic]:
-    """Alternate real code with resume claims; end with technologies the code does not show."""
+    """What the resume claims, then the code, then technologies the code does not show."""
 
     def topic(
         title: str,
@@ -76,7 +100,7 @@ def _project_topics(project: ProjectInput) -> list[Topic]:
             id="",
             project_id=project.project_id,
             repo_id=project.repo_id,
-            title=f"{project.name}: {title}",
+            title=title,
             kind=kind,
             claim=claim,
             chunk_ids=chunk_ids,
@@ -87,17 +111,34 @@ def _project_topics(project: ProjectInput) -> list[Topic]:
     # A hotspot that already backs a claim would be asked about twice
     used = {chunk_id for claim in supported for chunk_id in claim.chunk_ids}
     code = [
-        topic(f"{hotspot.name} ({hotspot.path})", "hotspot", [hotspot.chunk_id])
-        for hotspot in project.hotspots
-        if hotspot.chunk_id not in used
+        topic(_code_title(hotspot), "hotspot", [hotspot.chunk_id])
+        for hotspot in interview_order([h for h in project.hotspots if h.chunk_id not in used])
     ]
     claims = [
-        topic(shorten(claim.text, MAX_TITLE, placeholder="…"), "claim", claim.chunk_ids, claim.text)
+        topic(_claim_title(claim.text), "claim", claim.chunk_ids, claim.text)
         for claim in [*supported, *unverified]
     ]
     gaps = [
-        topic(f"how {name} is used", "stack_gap", [], f"The resume lists {name} for this project")
+        topic(f"How {name} is used", "stack_gap", [], f"The resume lists {name} for this project")
         for name in project.missing_stack
     ]
-    mixed = [item for pair in zip_longest(code, claims) for item in pair if item is not None]
-    return mixed + gaps
+    in_turn = zip_longest(code, claims[CLAIMS_FIRST:])
+    mixed = [item for pair in in_turn for item in pair if item is not None]
+    return claims[:CLAIMS_FIRST] + mixed + gaps
+
+
+def _claim_title(text: str) -> str:
+    title = shorten(text, MAX_TITLE, placeholder="…")
+    if title.endswith("…"):
+        return title.rstrip(" ,;:.…-") + "…"
+    return title.rstrip(".")
+
+
+def _code_title(hotspot: HotspotInput) -> str:
+    """`Cache.get in cache.py`. The function around a nested one is left out."""
+    file = PurePosixPath(hotspot.path)
+    outer, _, name = hotspot.name.rpartition(".")
+    owner = outer.rpartition(".")[2]
+    if owner[:1].isupper() and owner != file.stem:
+        name = f"{owner}.{name}"
+    return f"{name} in {file.name}"

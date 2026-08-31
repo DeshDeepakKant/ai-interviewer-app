@@ -65,15 +65,19 @@ def repo_summarize(user: str) -> dict[str, Any]:
 
 
 _TEMPLATES = {
-    "L1": "What does {name} do, and where does it fit in the project?",
-    "L2": "Why did you build {name} this way, and what does it depend on?",
-    "L3": "What happens in {name} when its input is wrong or something it calls fails?",
-    "L4": "What would you change about {name} if it had to handle a hundred times the load?",
+    "code_understanding": "How does {name} work from start to end, and what depends on it?",
+    "design_reasoning": "Why did you build {name} this way?",
+    "tradeoffs_and_limitations": "What would stop working first in {name} at a hundred times the "
+    "load?",
+    "debugging_and_testing": "What happens in {name} when something it calls fails, and how would "
+    "you notice?",
+    "claim_substantiation": "What did you have to solve yourself to get {name} working?",
 }
 
 
 def question_gen(user: str) -> dict[str, Any]:
     level = re.findall(r"Difficulty: (L\d)", user)[0]
+    focus = re.findall(r"Focus: (\w+)", user)[0]
     asked = user.partition("Questions already asked:")[2]
     excerpts = blocks(user, "code")
     # Prefer an excerpt that has not come up yet, then any other wording
@@ -81,7 +85,7 @@ def question_gen(user: str) -> dict[str, Any]:
         names = re.findall(r"(?:def|class|function|const) (\w+)", text)
         start, _, end = attrs["lines"].partition("-")
         name = names[0] if names else f"the code at line {start} of {attrs['path']}"
-        question = _TEMPLATES[level].format(name=name)
+        question = _TEMPLATES[focus].format(name=name)
         if question not in asked:
             break
     else:
@@ -101,11 +105,18 @@ def question_gen(user: str) -> dict[str, Any]:
     }
 
 
+_UNCLEAR = re.compile(r"\b(?:repeat|rephrase|what do you mean|explain the question)\b", re.I)
+
+
 def followup_decide(user: str) -> dict[str, Any]:
     """Longer answers count as better ones. Crude, but enough to see every branch."""
-    length = len(blocks(user, "answer")[0][1].split())
+    answer = blocks(user, "answer")[0][1]
+    length = len(answer.split())
     points = re.findall(r"^- (.+)$", user.partition("Expected points:")[2], re.MULTILINE)
     action = "followup" if length < 12 else "harder" if length > 40 else "next_topic"
+    question = "Could you give a concrete example?" if action == "followup" else None
+    if length < 12 and _UNCLEAR.search(answer):
+        action, question = "clarify", f"In other words: {blocks(user, 'question')[0][1]}"
     return {
         "depth": 1 if length < 12 else 3 if length > 40 else 2,
         "specificity": "vague" if length < 12 else "specific" if length > 40 else "partial",
@@ -113,32 +124,53 @@ def followup_decide(user: str) -> dict[str, Any]:
         "covered_points": points[:1] if length >= 12 else [],
         "missing_points": points[1:] if length >= 12 else points,
         "next_action": action,
-        "followup_question": "Could you give a concrete example?" if action == "followup" else None,
+        "followup_question": question,
         "reason": "Demo mode judges only the length of the answer.",
     }
 
 
+_QUESTION_HEAD = re.compile(r"Question \(L\d, (?:asked for (\w+), )?about ([^\n]+?:\d+-\d+)")
+
+
 def rubric_score(user: str) -> dict[str, Any]:
-    cited = re.findall(r"about ([^\n]+?:\d+-\d+)", user)
-    answers = [(attrs["turn_id"], text) for attrs, text in blocks(user, "answer")]
-    turn_id, text = max(answers, key=lambda answer: len(answer[1]))
-    quote = " ".join(text.split()[:20])
-    average = sum(len(answer.split()) for _, answer in answers) / len(answers)
-    score = 1 if average < 5 else 2 if average < 20 else 3
+    """One score for each dimension that was asked about, from the longest answer to it."""
+    longest: dict[str, tuple[str, str, str]] = {}  # dimension -> turn id, answer, code
+    lengths = []
+    focus, code_ref = "code_understanding", ""
+    for attributes, text in _BLOCK.findall(user):
+        attrs = dict(_ATTRIBUTE.findall(attributes))
+        head = _QUESTION_HEAD.match(text)
+        if attrs["type"] == "question" and head:
+            focus, code_ref = head[1] or "code_understanding", head[2]
+        elif attrs["type"] == "answer":
+            lengths.append(len(text.split()))
+            if focus not in longest or len(text) > len(longest[focus][1]):
+                longest[focus] = (attrs["turn_id"], text, code_ref)
+    average = sum(lengths) / len(lengths)
+    best_turn = max(longest.values(), key=lambda found: len(found[1]))[0]
     return {
         "scores": [
             {
                 "dimension": dimension,
-                "score": score,
+                "score": 1 if len(text.split()) < 5 else 2 if len(text.split()) < 20 else 3,
                 "confidence": 0.3,
-                "quote": quote,
+                "quote": " ".join(text.split()[:20]),
                 "turn_id": turn_id,
-                "code_ref": cited[0],
-                "rationale": "Demo mode: based only on how long the answers were.",
+                "code_ref": code,
+                "rationale": "Demo mode: based only on how long the answer was.",
             }
-            for dimension in ("code_understanding", "design_reasoning")
+            for dimension, (turn_id, text, code) in longest.items()
         ],
+        "not_assessed": [],  # the app gives a reason for each
+        "strengths": [
+            {"text": "Demo mode: this was the longest answer.", "turn_id": best_turn},
+        ],
+        "improvements": [
+            {"text": "Demo mode: only longer answers score higher here.", "turn_id": None},
+        ],
+        "next_questions": ["Demo mode: which part of this code would you test first, and how?"],
         "recommendation": "insufficient_evidence" if average < 5 else "mixed",
+        "headline": "Demo mode: a sample result that says nothing about the candidate.",
         "summary": "This report was written in demo mode, without a real AI model. "
         "It shows the format only and says nothing about the candidate.",
         "injection_detected": False,

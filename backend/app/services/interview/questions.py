@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import CodeChunk
 from app.llm.prompting import load_prompt, untrusted
 from app.llm.provider import CallContext, EmbeddingProvider, LLMOutputError, LLMProvider
-from app.llm.schemas import Citation, GeneratedQuestion
+from app.llm.schemas import Citation, Dimension, GeneratedQuestion
 from app.services.interview.planner import MIN_AUTHORED_SHARE, Topic
+from app.services.repo_analyzer.hotspots import role_of
 from app.services.retrieval import search_chunks
 
 MAX_ATTEMPTS = 3  # the first try and two regenerations
@@ -49,6 +50,8 @@ async def relevant_chunks(
             min_authored_share=MIN_AUTHORED_SHARE,
         )
         seen = {chunk.id for chunk in chunks}
+        # A page can be the nearest by praising what other code does
+        hits.sort(key=lambda hit: role_of(hit.chunk.path) != "logic")
         chunks += [hit.chunk for hit in hits if hit.chunk.id not in seen]
     return chunks[:MAX_CHUNKS]
 
@@ -76,9 +79,15 @@ def citation_problems(citations: Sequence[Citation], chunks: Sequence[CodeChunk]
     return problems
 
 
+def spoken(text: str) -> str:
+    """Questions are read aloud, and shown as plain text, so they carry no Markdown."""
+    return re.sub(r"\*\*(\S(?:.*?\S)?)\*\*", r"\1", text.replace("`", "")).strip()
+
+
 async def generate_question(
     llm: LLMProvider,
     topic: Topic,
+    focus: Dimension,
     difficulty: str,
     chunks: Sequence[CodeChunk],
     previous: Sequence[str],
@@ -88,7 +97,7 @@ async def generate_question(
     if not chunks:
         return None
     prompt = load_prompt("question_gen")
-    request = _render(topic, difficulty, chunks, previous)
+    request = _render(topic, focus, difficulty, chunks, previous)
     feedback = ""
     tokens = 0
     for _ in range(MAX_ATTEMPTS):
@@ -108,8 +117,11 @@ async def generate_question(
         problems = citation_problems(result.data.citations, chunks)
         if _key(result.data.question) in {_key(question) for question in previous}:
             problems.append("this question was already asked")
+        text = spoken(result.data.question)
+        if not text:
+            problems.append("the question is empty")
         if not problems:
-            return AskedQuestion(result.data, tokens)
+            return AskedQuestion(result.data.model_copy(update={"question": text}), tokens)
         listed = "\n".join(f"- {problem}" for problem in problems)
         feedback = "\n\nYour previous question was rejected:\n" + untrusted("problems", listed)
     return None
@@ -121,9 +133,13 @@ def number_lines(content: str, start_line: int) -> str:
 
 
 def _render(
-    topic: Topic, difficulty: str, chunks: Sequence[CodeChunk], previous: Sequence[str]
+    topic: Topic,
+    focus: Dimension,
+    difficulty: str,
+    chunks: Sequence[CodeChunk],
+    previous: Sequence[str],
 ) -> str:
-    parts = [f"Difficulty: {difficulty}", untrusted("topic", topic["title"])]
+    parts = [f"Focus: {focus}\nDifficulty: {difficulty}", untrusted("topic", topic["title"])]
     if topic["claim"]:
         parts.append(untrusted("claim", topic["claim"]))
     parts += [

@@ -55,9 +55,21 @@
             "title": "Kind",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "status": {
             "enum": [
               "supported",
+              "partial",
               "unverified"
             ],
             "title": "Status",
@@ -72,7 +84,8 @@
           "id",
           "text",
           "kind",
-          "status"
+          "status",
+          "note"
         ],
         "title": "ClaimOut",
         "type": "object"
@@ -142,6 +155,33 @@
           "decision"
         ],
         "title": "DecisionIn",
+        "type": "object"
+      },
+      "FindingOut": {
+        "description": "One strength or one thing to improve, tied to the answer that showed it.",
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "text",
+          "turn_id"
+        ],
+        "title": "FindingOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -244,6 +284,10 @@
       },
       "InterviewDetailOut": {
         "properties": {
+          "areas_assessed": {
+            "title": "Areas Assessed",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -285,12 +329,27 @@
             "title": "Mode",
             "type": "string"
           },
+          "overall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall"
+          },
           "project_names": {
             "items": {
               "type": "string"
             },
             "title": "Project Names",
             "type": "array"
+          },
+          "questions_answered": {
+            "title": "Questions Answered",
+            "type": "integer"
           },
           "started_at": {
             "anyOf": [
@@ -349,6 +408,9 @@
           "project_names",
           "topics_covered",
           "topics_total",
+          "questions_answered",
+          "overall",
+          "areas_assessed",
           "started_at",
           "ended_at",
           "created_at",
@@ -359,6 +421,10 @@
       },
       "InterviewOut": {
         "properties": {
+          "areas_assessed": {
+            "title": "Areas Assessed",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -400,12 +466,27 @@
             "title": "Mode",
             "type": "string"
           },
+          "overall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall"
+          },
           "project_names": {
             "items": {
               "type": "string"
             },
             "title": "Project Names",
             "type": "array"
+          },
+          "questions_answered": {
+            "title": "Questions Answered",
+            "type": "integer"
           },
           "started_at": {
             "anyOf": [
@@ -457,6 +538,9 @@
           "project_names",
           "topics_covered",
           "topics_total",
+          "questions_answered",
+          "overall",
+          "areas_assessed",
           "started_at",
           "ended_at",
           "created_at"
@@ -482,6 +566,31 @@
           "password"
         ],
         "title": "LoginIn",
+        "type": "object"
+      },
+      "NotAssessedOut": {
+        "properties": {
+          "dimension": {
+            "enum": [
+              "code_understanding",
+              "design_reasoning",
+              "tradeoffs_and_limitations",
+              "debugging_and_testing",
+              "claim_substantiation"
+            ],
+            "title": "Dimension",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dimension",
+          "reason"
+        ],
+        "title": "NotAssessedOut",
         "type": "object"
       },
       "ProfileIn": {
@@ -648,6 +757,172 @@
           }
         },
         "title": "ProjectUpdateIn",
+        "type": "object"
+      },
+      "QuestionReviewOut": {
+        "description": "One question of a finished interview, its answer, and what the answer covered.",
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answer_turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Turn Id"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/CodeRef"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "covered_points": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Covered Points",
+            "type": "array"
+          },
+          "difficulty": {
+            "enum": [
+              "L1",
+              "L2",
+              "L3",
+              "L4"
+            ],
+            "title": "Difficulty",
+            "type": "string"
+          },
+          "focus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "code_understanding",
+                  "design_reasoning",
+                  "tradeoffs_and_limitations",
+                  "debugging_and_testing",
+                  "claim_substantiation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus"
+          },
+          "followup": {
+            "title": "Followup",
+            "type": "boolean"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "missing_points": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Points",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "answered",
+              "skipped",
+              "clarified",
+              "unanswered"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "spoken": {
+            "title": "Spoken",
+            "type": "boolean"
+          },
+          "stt_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Confidence"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "number",
+          "followup",
+          "topic",
+          "difficulty",
+          "focus",
+          "question",
+          "citations",
+          "answer_turn_id",
+          "answer",
+          "spoken",
+          "stt_confidence",
+          "outcome",
+          "level",
+          "covered_points",
+          "missing_points",
+          "comment"
+        ],
+        "title": "QuestionReviewOut",
         "type": "object"
       },
       "RefreshIn": {
@@ -855,10 +1130,32 @@
             ],
             "title": "Decision"
           },
+          "duration_s": {
+            "title": "Duration S",
+            "type": "integer"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "improvements": {
+            "items": {
+              "$ref": "#/components/schemas/FindingOut"
+            },
+            "title": "Improvements",
+            "type": "array"
           },
           "interview_id": {
             "format": "uuid",
@@ -887,6 +1184,45 @@
             ],
             "title": "Models"
           },
+          "next_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Questions"
+          },
+          "not_assessed": {
+            "items": {
+              "$ref": "#/components/schemas/NotAssessedOut"
+            },
+            "title": "Not Assessed",
+            "type": "array"
+          },
+          "overall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall"
+          },
+          "project_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Project Names",
+            "type": "array"
+          },
           "prompt_versions": {
             "anyOf": [
               {
@@ -900,6 +1236,21 @@
               }
             ],
             "title": "Prompt Versions"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionReviewOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "questions_answered": {
+            "title": "Questions Answered",
+            "type": "integer"
+          },
+          "questions_asked": {
+            "title": "Questions Asked",
+            "type": "integer"
           },
           "recommendation": {
             "anyOf": [
@@ -939,6 +1290,25 @@
             ],
             "title": "Signals"
           },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "strengths": {
+            "items": {
+              "$ref": "#/components/schemas/FindingOut"
+            },
+            "title": "Strengths",
+            "type": "array"
+          },
           "stt_used": {
             "title": "Stt Used",
             "type": "boolean"
@@ -946,6 +1316,10 @@
           "summary": {
             "title": "Summary",
             "type": "string"
+          },
+          "time_limit_s": {
+            "title": "Time Limit S",
+            "type": "integer"
           }
         },
         "required": [
@@ -953,8 +1327,21 @@
           "interview_id",
           "mode",
           "candidate_email",
+          "project_names",
+          "started_at",
+          "duration_s",
+          "time_limit_s",
+          "questions_asked",
+          "questions_answered",
+          "overall",
+          "headline",
           "summary",
+          "strengths",
+          "improvements",
           "scores",
+          "not_assessed",
+          "questions",
+          "next_questions",
           "recommendation",
           "signals",
           "decision",
@@ -1025,6 +1412,10 @@
       },
       "ReviewerInterviewOut": {
         "properties": {
+          "areas_assessed": {
+            "title": "Areas Assessed",
+            "type": "integer"
+          },
           "candidate_email": {
             "title": "Candidate Email",
             "type": "string"
@@ -1050,6 +1441,17 @@
             ],
             "title": "Decision"
           },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1063,12 +1465,27 @@
             "title": "Mode",
             "type": "string"
           },
+          "overall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall"
+          },
           "project_names": {
             "items": {
               "type": "string"
             },
             "title": "Project Names",
             "type": "array"
+          },
+          "questions_answered": {
+            "title": "Questions Answered",
+            "type": "integer"
           },
           "recommendation": {
             "anyOf": [
@@ -1107,6 +1524,10 @@
           "project_names",
           "recommendation",
           "decision",
+          "overall",
+          "areas_assessed",
+          "questions_answered",
+          "duration_s",
           "created_at"
         ],
         "title": "ReviewerInterviewOut",
@@ -1338,6 +1759,24 @@
             ],
             "title": "Difficulty"
           },
+          "focus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "code_understanding",
+                  "design_reasoning",
+                  "tradeoffs_and_limitations",
+                  "debugging_and_testing",
+                  "claim_substantiation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1393,6 +1832,7 @@
           "text",
           "topic",
           "difficulty",
+          "focus",
           "citations",
           "spoken",
           "stt_confidence"

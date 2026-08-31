@@ -6,6 +6,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+Dimension = Literal[
+    "code_understanding",
+    "design_reasoning",
+    "tradeoffs_and_limitations",
+    "debugging_and_testing",
+    "claim_substantiation",
+]
+
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -38,7 +46,9 @@ class ClaimOut(ORMModel):
     id: UUID
     text: str
     kind: Literal["metric", "feature", "tech"]
-    status: Literal["supported", "unverified"]
+    # partial: the code shows some of what the claim says
+    status: Literal["supported", "partial", "unverified"]
+    note: str | None  # what was and was not found, in a sentence
     evidence: list[CodeRef] = []
 
 
@@ -109,6 +119,7 @@ class TurnOut(ORMModel):
     text: str
     topic: str | None
     difficulty: Literal["L1", "L2", "L3", "L4"] | None
+    focus: Dimension | None  # the rubric dimension the question is for
     citations: list[CodeRef]
     spoken: bool  # transcribed from speech, then checked and sent by the candidate
     stt_confidence: float | None
@@ -124,6 +135,9 @@ class InterviewOut(ORMModel):
     project_names: list[str]
     topics_covered: int
     topics_total: int
+    questions_answered: int
+    overall: float | None  # mean AI score from 1 to 4, once there is a report with scores
+    areas_assessed: int  # how many of the rubric's five dimensions have a score
     started_at: datetime | None
     ended_at: datetime | None
     created_at: datetime
@@ -141,13 +155,7 @@ class HumanScoreOut(ORMModel):
 
 class ScoreOut(ORMModel):
     id: UUID
-    dimension: Literal[
-        "code_understanding",
-        "design_reasoning",
-        "tradeoffs_and_limitations",
-        "debugging_and_testing",
-        "claim_substantiation",
-    ]
+    dimension: Dimension
     score: int
     confidence: float
     quote: str
@@ -156,6 +164,41 @@ class ScoreOut(ORMModel):
     rationale: str
     flagged: bool  # the quote or code reference could not be verified
     human: HumanScoreOut | None  # reviewers only
+
+
+class FindingOut(ORMModel):
+    """One strength or one thing to improve, tied to the answer that showed it."""
+
+    text: str
+    turn_id: UUID | None
+
+
+class NotAssessedOut(ORMModel):
+    dimension: Dimension
+    reason: str
+
+
+class QuestionReviewOut(BaseModel):
+    """One question of a finished interview, its answer, and what the answer covered."""
+
+    turn_id: UUID  # the question's
+    number: int  # from 1. A follow-up has the number of the question it follows
+    followup: bool
+    topic: str
+    difficulty: Literal["L1", "L2", "L3", "L4"]
+    focus: Dimension | None
+    question: str
+    citations: list[CodeRef]
+    answer_turn_id: UUID | None
+    answer: str | None
+    spoken: bool
+    stt_confidence: float | None
+    # skipped: moved on without answering. clarified: asked for the question in simpler words
+    outcome: Literal["answered", "skipped", "clarified", "unanswered"]
+    level: int | None  # 1 to 4 on the same scale as the scores; null unless answered
+    covered_points: list[str]
+    missing_points: list[str]
+    comment: str | None
 
 
 class ReportOut(BaseModel):
@@ -168,8 +211,22 @@ class ReportOut(BaseModel):
     interview_id: UUID
     mode: Literal["interview", "practice"]
     candidate_email: str | None
+    project_names: list[str]
+    started_at: datetime | None
+    duration_s: int
+    time_limit_s: int
+    questions_asked: int  # follow-ups included, clarifications not
+    questions_answered: int
+    # Mean of the scores from 1 to 4. For a reviewer, their own scores replace the AI's
+    overall: float | None
+    headline: str | None
     summary: str
+    strengths: list[FindingOut]
+    improvements: list[FindingOut]
     scores: list[ScoreOut]
+    not_assessed: list[NotAssessedOut]
+    questions: list[QuestionReviewOut]
+    next_questions: list[str] | None  # what a person should ask next
     recommendation: Literal["strong", "mixed", "weak", "insufficient_evidence"] | None
     signals: list[SignalOut] | None
     decision: Literal["advance", "hold", "reject"] | None
@@ -197,6 +254,10 @@ class ReviewerInterviewOut(BaseModel):
     project_names: list[str]
     recommendation: Literal["strong", "mixed", "weak", "insufficient_evidence"] | None
     decision: Literal["advance", "hold", "reject"] | None
+    overall: float | None  # reviewers' scores replace the AI's
+    areas_assessed: int
+    questions_answered: int
+    duration_s: int | None  # null until it has ended
     created_at: datetime
 
 
@@ -239,6 +300,8 @@ class QuestionMessage(BaseModel):
     citations: list[CodeRef]
     topic: str
     difficulty: Literal["L1", "L2", "L3", "L4"]
+    focus: Dimension | None
+    followup: bool  # asked about the same lines as the question before it
 
 
 class StatusMessage(BaseModel):

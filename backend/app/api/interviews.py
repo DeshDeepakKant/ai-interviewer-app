@@ -49,6 +49,7 @@ from app.llm.provider import LLMBudgetError, LLMError, LLMQuotaError
 from app.services.interview.engine import InterviewEngine, Step, time_left_s
 from app.services.interview.inputs import has_authored_code
 from app.services.jobs import JobQueue
+from app.services.reports import Results, results_of
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/interviews", tags=["interviews"])
@@ -64,7 +65,7 @@ END_WAIT_S = 45
 CLIENT_MESSAGE: TypeAdapter[AnswerMessage | EndMessage] = TypeAdapter(AnswerMessage | EndMessage)
 
 
-def to_out(interview: Interview) -> InterviewOut:
+def to_out(interview: Interview, results: Results) -> InterviewOut:
     return InterviewOut.model_validate(
         {
             "id": interview.id,
@@ -80,7 +81,13 @@ def to_out(interview: Interview) -> InterviewOut:
             "ended_at": interview.ended_at,
             "created_at": interview.created_at,
         }
+        | results._asdict()
     )
+
+
+async def with_results(session: AsyncSession, interview: Interview) -> InterviewOut:
+    results = await results_of(session, [interview.id], for_reviewer=False)
+    return to_out(interview, results[interview.id])
 
 
 async def get_readable_interview(
@@ -136,7 +143,7 @@ async def create_interview(
     )
     session.add(interview)
     await session.commit()
-    return to_out(interview)
+    return to_out(interview, Results())
 
 
 @router.get("")
@@ -150,14 +157,15 @@ async def list_interviews(user: CurrentUser, session: SessionDep) -> list[Interv
             .limit(100)
         )
     ).all()
-    return [to_out(interview) for interview in rows]
+    results = await results_of(session, [interview.id for interview in rows], for_reviewer=False)
+    return [to_out(interview, results[interview.id]) for interview in rows]
 
 
 @router.get("/{interview_id}")
 async def get_interview(interview: ReadableInterview, session: SessionDep) -> InterviewDetailOut:
     await session.refresh(interview, ["turns"])
     return InterviewDetailOut(
-        **to_out(interview).model_dump(),
+        **(await with_results(session, interview)).model_dump(),
         turns=[TurnOut.model_validate(turn) for turn in interview.turns],
     )
 
@@ -207,7 +215,7 @@ async def end_interview(
             "The AI is still busy with this interview. Try again in a moment.",
         ) from exc
     await session.refresh(interview)
-    return to_out(interview)
+    return await with_results(session, interview)
 
 
 @router.post(
@@ -238,7 +246,7 @@ async def score_again(
             interview.error = "The scoring could not be queued. Try again."
             await session.commit()
             raise
-    return to_out(interview)
+    return await with_results(session, interview)
 
 
 @router.websocket("/{interview_id}/ws")

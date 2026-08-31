@@ -1,8 +1,8 @@
 """Structured outputs. Models are shown these as JSON Schema; Pydantic validates the reply."""
 
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ParsedClaim(BaseModel):
@@ -68,14 +68,17 @@ class FollowupDecision(BaseModel):
     claim_supported: Literal["yes", "no", "unclear", "na"]
     covered_points: list[str]
     missing_points: list[str]
-    next_action: Literal["followup", "harder", "next_topic"]
-    followup_question: str | None
+    next_action: Literal["followup", "harder", "next_topic", "clarify", "skip"]
+    followup_question: str | None  # for clarify: the same question in simpler words
     reason: str
 
     @model_validator(mode="after")
     def followup_needs_a_question(self) -> Self:
-        if self.next_action == "followup" and not (self.followup_question or "").strip():
-            raise ValueError("followup_question is required when next_action is followup")
+        asks = self.next_action in ("followup", "clarify")
+        if asks and not (self.followup_question or "").strip():
+            raise ValueError(
+                f"followup_question is required when next_action is {self.next_action}"
+            )
         return self
 
 
@@ -98,8 +101,35 @@ class DimensionScore(BaseModel):
     rationale: str
 
 
+# Not every model is held to the schema, and some leave out a field. That must not fail a scoring,
+# so whatever a report can do without has a default, which the models are not told about.
+def _ask_for_every_field(schema: dict[str, Any]) -> None:
+    schema["required"] = list(schema["properties"])
+    for field in schema["properties"].values():
+        field.pop("default", None)
+
+
+class AnswerFinding(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_ask_for_every_field)
+
+    text: str
+    turn_id: str | None = None
+
+
+class UnassessedDimension(BaseModel):
+    dimension: Dimension
+    reason: str
+
+
 class RubricResult(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_ask_for_every_field)
+
     scores: list[DimensionScore]
+    not_assessed: list[UnassessedDimension] = []
+    strengths: list[AnswerFinding] = []
+    improvements: list[AnswerFinding] = []
+    next_questions: list[str] = []
     recommendation: Literal["strong", "mixed", "weak", "insufficient_evidence"]
+    headline: str = ""
     summary: str
     injection_detected: bool

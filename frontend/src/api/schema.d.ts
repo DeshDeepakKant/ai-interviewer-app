@@ -489,11 +489,13 @@ export interface components {
              * @enum {string}
              */
             kind: "metric" | "feature" | "tech";
+            /** Note */
+            note: string | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "supported" | "unverified";
+            status: "supported" | "partial" | "unverified";
             /** Text */
             text: string;
         };
@@ -522,6 +524,16 @@ export interface components {
              * @enum {string}
              */
             decision: "advance" | "hold" | "reject";
+        };
+        /**
+         * FindingOut
+         * @description One strength or one thing to improve, tied to the answer that showed it.
+         */
+        FindingOut: {
+            /** Text */
+            text: string;
+            /** Turn Id */
+            turn_id: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -567,6 +579,8 @@ export interface components {
         };
         /** InterviewDetailOut */
         InterviewDetailOut: {
+            /** Areas Assessed */
+            areas_assessed: number;
             /**
              * Created At
              * Format: date-time
@@ -586,8 +600,12 @@ export interface components {
              * @enum {string}
              */
             mode: "interview" | "practice";
+            /** Overall */
+            overall: number | null;
             /** Project Names */
             project_names: string[];
+            /** Questions Answered */
+            questions_answered: number;
             /** Started At */
             started_at: string | null;
             /**
@@ -608,6 +626,8 @@ export interface components {
         };
         /** InterviewOut */
         InterviewOut: {
+            /** Areas Assessed */
+            areas_assessed: number;
             /**
              * Created At
              * Format: date-time
@@ -627,8 +647,12 @@ export interface components {
              * @enum {string}
              */
             mode: "interview" | "practice";
+            /** Overall */
+            overall: number | null;
             /** Project Names */
             project_names: string[];
+            /** Questions Answered */
+            questions_answered: number;
             /** Started At */
             started_at: string | null;
             /**
@@ -654,6 +678,16 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** NotAssessedOut */
+        NotAssessedOut: {
+            /**
+             * Dimension
+             * @enum {string}
+             */
+            dimension: "code_understanding" | "design_reasoning" | "tradeoffs_and_limitations" | "debugging_and_testing" | "claim_substantiation";
+            /** Reason */
+            reason: string;
         };
         /** ProfileIn */
         ProfileIn: {
@@ -701,6 +735,55 @@ export interface components {
             name?: string | null;
             /** Stack */
             stack?: string[] | null;
+        };
+        /**
+         * QuestionReviewOut
+         * @description One question of a finished interview, its answer, and what the answer covered.
+         */
+        QuestionReviewOut: {
+            /** Answer */
+            answer: string | null;
+            /** Answer Turn Id */
+            answer_turn_id: string | null;
+            /** Citations */
+            citations: components["schemas"]["CodeRef"][];
+            /** Comment */
+            comment: string | null;
+            /** Covered Points */
+            covered_points: string[];
+            /**
+             * Difficulty
+             * @enum {string}
+             */
+            difficulty: "L1" | "L2" | "L3" | "L4";
+            /** Focus */
+            focus: ("code_understanding" | "design_reasoning" | "tradeoffs_and_limitations" | "debugging_and_testing" | "claim_substantiation") | null;
+            /** Followup */
+            followup: boolean;
+            /** Level */
+            level: number | null;
+            /** Missing Points */
+            missing_points: string[];
+            /** Number */
+            number: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "answered" | "skipped" | "clarified" | "unanswered";
+            /** Question */
+            question: string;
+            /** Spoken */
+            spoken: boolean;
+            /** Stt Confidence */
+            stt_confidence: number | null;
+            /** Topic */
+            topic: string;
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            turn_id: string;
         };
         /** RefreshIn */
         RefreshIn: {
@@ -771,11 +854,17 @@ export interface components {
             decided_by: string | null;
             /** Decision */
             decision: ("advance" | "hold" | "reject") | null;
+            /** Duration S */
+            duration_s: number;
+            /** Headline */
+            headline: string | null;
             /**
              * Id
              * Format: uuid
              */
             id: string;
+            /** Improvements */
+            improvements: components["schemas"]["FindingOut"][];
             /**
              * Interview Id
              * Format: uuid
@@ -790,20 +879,40 @@ export interface components {
             models: {
                 [key: string]: string;
             } | null;
+            /** Next Questions */
+            next_questions: string[] | null;
+            /** Not Assessed */
+            not_assessed: components["schemas"]["NotAssessedOut"][];
+            /** Overall */
+            overall: number | null;
+            /** Project Names */
+            project_names: string[];
             /** Prompt Versions */
             prompt_versions: {
                 [key: string]: number;
             } | null;
+            /** Questions */
+            questions: components["schemas"]["QuestionReviewOut"][];
+            /** Questions Answered */
+            questions_answered: number;
+            /** Questions Asked */
+            questions_asked: number;
             /** Recommendation */
             recommendation: ("strong" | "mixed" | "weak" | "insufficient_evidence") | null;
             /** Scores */
             scores: components["schemas"]["ScoreOut"][];
             /** Signals */
             signals: components["schemas"]["SignalOut"][] | null;
+            /** Started At */
+            started_at: string | null;
+            /** Strengths */
+            strengths: components["schemas"]["FindingOut"][];
             /** Stt Used */
             stt_used: boolean;
             /** Summary */
             summary: string;
+            /** Time Limit S */
+            time_limit_s: number;
         };
         /** ResumeOut */
         ResumeOut: {
@@ -831,6 +940,8 @@ export interface components {
         };
         /** ReviewerInterviewOut */
         ReviewerInterviewOut: {
+            /** Areas Assessed */
+            areas_assessed: number;
             /** Candidate Email */
             candidate_email: string;
             /**
@@ -840,6 +951,8 @@ export interface components {
             created_at: string;
             /** Decision */
             decision: ("advance" | "hold" | "reject") | null;
+            /** Duration S */
+            duration_s: number | null;
             /**
              * Id
              * Format: uuid
@@ -850,8 +963,12 @@ export interface components {
              * @enum {string}
              */
             mode: "interview" | "practice";
+            /** Overall */
+            overall: number | null;
             /** Project Names */
             project_names: string[];
+            /** Questions Answered */
+            questions_answered: number;
             /** Recommendation */
             recommendation: ("strong" | "mixed" | "weak" | "insufficient_evidence") | null;
             /**
@@ -937,6 +1054,8 @@ export interface components {
             citations: components["schemas"]["CodeRef"][];
             /** Difficulty */
             difficulty: ("L1" | "L2" | "L3" | "L4") | null;
+            /** Focus */
+            focus: ("code_understanding" | "design_reasoning" | "tradeoffs_and_limitations" | "debugging_and_testing" | "claim_substantiation") | null;
             /**
              * Id
              * Format: uuid

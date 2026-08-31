@@ -3,8 +3,9 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.db.models import CodeChunk, CodeNode, Project
 from app.services.interview.planner import (
@@ -13,6 +14,7 @@ from app.services.interview.planner import (
     HotspotInput,
     ProjectInput,
 )
+from app.services.repo_analyzer.claims import missing_names, searchable
 
 MAX_STACK_GAPS = 2
 
@@ -87,7 +89,7 @@ async def _load(session: AsyncSession, project: Project) -> ProjectInput:
         claims=[
             ClaimInput(
                 text=claim.text,
-                supported=claim.status == "supported",
+                supported=claim.status in ("supported", "partial"),
                 chunk_ids=[str(c) for c in claim.evidence_chunk_ids if c in authored],
             )
             for claim in project.claims
@@ -98,18 +100,9 @@ async def _load(session: AsyncSession, project: Project) -> ProjectInput:
 
 
 async def _missing_stack(session: AsyncSession, repo_id: UUID, stack: Sequence[str]) -> list[str]:
-    missing: list[str] = []
-    for name in stack:
-        mentioned = await session.scalar(
-            select(
-                exists().where(
-                    CodeChunk.repo_id == repo_id,
-                    func.strpos(func.lower(CodeChunk.content), name.lower()) > 0,
-                )
-            )
-        )
-        if not mentioned:
-            missing.append(name)
-        if len(missing) == MAX_STACK_GAPS:
-            break
-    return missing
+    if not stack:
+        return []
+    chunks = await session.scalars(
+        select(CodeChunk).where(CodeChunk.repo_id == repo_id).options(defer(CodeChunk.embedding))
+    )
+    return missing_names(stack, searchable(chunks))[:MAX_STACK_GAPS]
