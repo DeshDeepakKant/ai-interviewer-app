@@ -30,6 +30,11 @@ def _default_prices() -> dict[str, ModelPrice]:
         # https://api-docs.deepseek.com/quick_start/pricing (peak, cache-miss)
         "deepseek-flash": ("0.30", "1.20"),
         "deepseek-v4-pro": ("1.32", "3.96"),
+        # https://groq.com/pricing (check it: the free tier has its own limits)
+        "openai/gpt-oss-20b": ("0.075", "0.30"),
+        "openai/gpt-oss-120b": ("0.15", "0.75"),
+        # OpenRouter's ":free" models cost nothing: https://openrouter.ai/models?max_price=0
+        "prime-intellect/intellect-4:free": ("0", "0"),
     }
     return {
         model: ModelPrice(input=Decimal(i), output=Decimal(o)) for model, (i, o) in table.items()
@@ -80,10 +85,13 @@ class Settings(BaseSettings):
     interview_token_budget: int = 250_000
 
     # "fake" runs the whole app offline with canned, deterministic output
-    llm_provider: Literal["gemini", "deepseek", "fake"] = "gemini"
-    # Also needed with DeepSeek, which has no embedding model
+    llm_provider: Literal["gemini", "deepseek", "groq", "openrouter", "fake"] = "gemini"
+    # Also needed with DeepSeek, which has no embedding model. Several keys, comma-separated,
+    # are used in turn: a key whose free quota is used up hands its calls to the next one.
     gemini_api_key: SecretStr = SecretStr("")
     deepseek_api_key: SecretStr = SecretStr("")
+    groq_api_key: SecretStr = SecretStr("")
+    openrouter_api_key: SecretStr = SecretStr("")
     llm_model_fast: str = ""
     llm_model_strong: str = ""
     llm_thinking_level: Literal["minimal", "low", "medium", "high", "xhigh"] | None = None

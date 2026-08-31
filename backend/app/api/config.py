@@ -7,6 +7,8 @@ MODEL_HOSTS = {
     "fake": [],
     "gemini": ["Google"],
     "deepseek": ["DeepSeek (China)", "Google"],  # Google makes the embeddings
+    "groq": ["Groq", "Google"],
+    "openrouter": ["OpenRouter, and the company that makes the chosen model", "Google"],
 }
 VOICE_HOSTS = {"off": [], "fake": [], "gyani": ["Gnani.ai"]}
 

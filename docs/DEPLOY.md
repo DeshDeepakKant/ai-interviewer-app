@@ -13,7 +13,8 @@ deployment took about three minutes, and the rate limit check below passed.
 
 ## What free means
 
-Render charges $0 for this, within the limits below. DeepSeek and Google charge for model calls.
+Render charges $0 for this, within the limits below. Groq and Google have free tiers with
+low limits, and charge for model calls above them.
 Limits and prices are from Render's [free plan](https://render.com/docs/free) and
 [pricing](https://render.com/pricing) pages, read on 2026-12-29.
 
@@ -34,7 +35,7 @@ beginning. An analysis is stopped after 45 minutes.
 
 1. In the [Render dashboard](https://dashboard.render.com), choose **New > Blueprint** and connect
    this repository.
-2. Render asks for three values. Leave all three empty for the demo mode, which uses canned replies
+2. Render asks for four values. Leave them all empty for the demo mode, which uses canned replies
    and costs nothing. To start with real models, fill them in as described below.
 3. Choose **Deploy Blueprint**. The first build takes a few minutes.
 4. Open the address of the `ai-interviewer` service. Render may add a few letters to the names.
@@ -45,26 +46,33 @@ If a deployment fails, the service's log says why, and the version before it kee
 
 ## Switch on the real models
 
-1. Get a key from [DeepSeek](https://platform.deepseek.com) and one from
-   [Google AI Studio](https://aistudio.google.com). DeepSeek has no embedding model, so the app
-   needs both.
-2. Set a spending limit in both of those consoles.
+1. Get a key from [Groq](https://console.groq.com/keys) and one from
+   [Google AI Studio](https://aistudio.google.com). The app uses Groq for text and Google for
+   embeddings, so it needs both.
+2. If you turn on billing for either, set a spending limit there.
 3. In Render, open the `ai-interviewer` service, then **Environment**, and set:
 
    | Name | Value |
    |---|---|
-   | `LLM_PROVIDER` | `deepseek` |
-   | `DEEPSEEK_API_KEY` | the DeepSeek key |
+   | `LLM_PROVIDER` | `groq` |
+   | `GROQ_API_KEY` | the Groq key |
    | `GEMINI_API_KEY` | the Google key |
 
 4. Choose **Save and deploy**. If a key is missing, the deployment fails and the log names it.
 5. Analyse your repos again. Those analysed in demo mode have no usable search index.
 
+To use DeepSeek instead, set `LLM_PROVIDER` to `deepseek` and `DEEPSEEK_API_KEY`, and change
+`LLM_MODEL_FAST` and `LLM_MODEL_STRONG` in `render.yaml` to `deepseek-flash` and `deepseek-v4-pro`.
+
+On 2026-12-30 Groq's free tier allowed 100 requests a day and 8,000 tokens a minute for each model.
+The app waits when the minute's limit is reached. When the day's limit is reached it says so, and
+works again later. That is enough for a demo, not for many people at once.
+
 On the unpaid tier of the Gemini API, an app may not serve users in the European Economic Area,
 Switzerland or the United Kingdom ([terms](https://aistudio.google.com/docs/terms)). Enable billing
 for the Google key before you share the site with people there.
 
-Change `LLM_PROVIDER` and the two keys in the dashboard only. Render asks for them once and then
+Change `LLM_PROVIDER` and the keys in the dashboard only. Render asks for them once and then
 leaves them alone. All other values are set again from `render.yaml` on every sync, so change those
 in the file.
 
@@ -156,8 +164,8 @@ Each of these is a separate step. Change `render.yaml` and push it.
         fromService: {type: web, name: ai-interviewer, envVarKey: DATA_ENCRYPTION_KEY}
       - key: LLM_PROVIDER
         fromService: {type: web, name: ai-interviewer, envVarKey: LLM_PROVIDER}
-      - key: DEEPSEEK_API_KEY
-        fromService: {type: web, name: ai-interviewer, envVarKey: DEEPSEEK_API_KEY}
+      - key: GROQ_API_KEY
+        fromService: {type: web, name: ai-interviewer, envVarKey: GROQ_API_KEY}
       - key: GEMINI_API_KEY
         fromService: {type: web, name: ai-interviewer, envVarKey: GEMINI_API_KEY}
       - key: LLM_MODEL_FAST
@@ -173,7 +181,7 @@ Each of these is a separate step. Change `render.yaml` and push it.
 ```
 
 Set `LLM_PROVIDER` on the web service before you add the worker. The worker needs a value there:
-`deepseek`, or `fake` for the demo mode. The worker copies these values on every sync. After you
+`groq`, or `fake` for the demo mode. The worker copies these values on every sync. After you
 change a key on the web service, open the Blueprint and choose **Manual sync**.
 
 ## Other hosts

@@ -34,7 +34,12 @@ def env_settings() -> Settings:
 @pytest.fixture
 def chat_settings(env_settings: Settings) -> Settings:
     """For the chat models, from whichever real provider .env selects."""
-    keys = {"gemini": env_settings.gemini_api_key, "deepseek": env_settings.deepseek_api_key}
+    keys = {
+        "gemini": env_settings.gemini_api_key,
+        "deepseek": env_settings.deepseek_api_key,
+        "groq": env_settings.groq_api_key,
+        "openrouter": env_settings.openrouter_api_key,
+    }
     provider = env_settings.llm_provider
     if provider not in keys:
         pytest.skip(f"LLM_PROVIDER={provider} has no real model")
