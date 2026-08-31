@@ -1,11 +1,14 @@
 import asyncio
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api import resumes
 from app.db.models import LLMCall, Resume
 from tests.support.pdf import make_pdf
 
@@ -96,7 +99,23 @@ async def test_uploading_again_does_not_duplicate_projects(
     for _ in range(2):
         upload(client, headers, make_pdf("Asha Rao built DocChat"))
         await _in_thread(run_jobs, replies={"resume_parse": [PARSED]})
-    assert len(client.get("/api/v1/projects", headers=headers).json()) == 3
+    projects = client.get("/api/v1/projects", headers=headers).json()
+    assert [len(project["claims"]) for project in projects] == [1, 0, 0]
+
+
+async def test_a_project_added_first_still_gets_the_resume_claims(
+    client: TestClient, sign_in: Callable[..., Headers], run_jobs: Callable[..., None]
+) -> None:
+    headers = sign_in()
+    added = {"name": "my-bot", "repo_url": "https://github.com/asha/docchat"}
+    assert client.post("/api/v1/projects", json=added, headers=headers).status_code == 201
+
+    upload(client, headers, make_pdf("Asha Rao built DocChat"))
+    await _in_thread(run_jobs, replies={"resume_parse": [PARSED]})
+
+    projects = client.get("/api/v1/projects", headers=headers).json()
+    assert [project["name"] for project in projects] == ["my-bot", "Rate Limiter", "Thesis"]
+    assert [claim["text"] for claim in projects[0]["claims"]] == ["90% answer accuracy"]
 
 
 async def test_unusable_model_output_marks_the_resume_failed(
@@ -115,6 +134,67 @@ def test_resumes_are_private(client: TestClient, sign_in: Callable[..., Headers]
     other = sign_in("ravi@example.com")
     assert client.get(f"{RESUMES}/{resume_id}", headers=other).status_code == 404
     assert client.get(RESUMES, headers=other).json() == []
+
+
+def test_resumes_are_read_one_at_a_time_and_without_a_database_connection(
+    client: TestClient, sign_in: Callable[..., Headers], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = client.app.state.engine.pool  # type: ignore[attr-defined]
+    running: list[bytes] = []
+    seen: list[tuple[int, int]] = []
+
+    async def slow(data: bytes) -> str:
+        running.append(data)
+        await asyncio.sleep(0.3)  # long enough for the other uploads to be waiting
+        seen.append((len(running), pool.checkedout()))
+        running.remove(data)
+        return "text"
+
+    monkeypatch.setattr(resumes, "read_pdf", slow)
+    headers = sign_in()
+    with ThreadPoolExecutor(3) as threads:
+        responses = list(threads.map(lambda _: upload(client, headers, b"%PDF-"), range(3)))
+    assert [response.status_code for response in responses] == [201] * 3
+    assert seen == [(1, 0)] * 3
+
+
+def test_reading_stops_when_the_client_leaves(
+    client: TestClient, sign_in: Callable[..., Headers], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ended: list[str] = []
+
+    async def endless(_: bytes) -> str:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.append("cancelled")
+        return ""
+
+    monkeypatch.setattr(resumes, "read_pdf", endless)
+    files = {"file": ("cv.pdf", b"%PDF-", "application/pdf")}
+    request = client.build_request("POST", RESUMES, files=files, headers=sign_in())
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": RESUMES,
+        "query_string": b"",
+        "headers": [(name.lower(), value) for name, value in request.headers.raw],
+        "client": ("127.0.0.1", 1),
+    }
+    messages = [{"type": "http.request", "body": request.read()}, {"type": "http.disconnect"}]
+    sent: list[dict[str, object]] = []
+
+    async def receive() -> dict[str, object]:
+        return messages.pop(0)
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    assert client.portal is not None
+    client.portal.call(client.app, scope, receive, send)
+    assert ended == ["cancelled"]
+    assert sent[0]["status"] == 499
+    assert client.get(RESUMES, headers=dict(request.headers)).json() == []
 
 
 async def _in_thread(run_jobs: Callable[..., None], **kwargs: object) -> None:

@@ -14,9 +14,9 @@ import re
 import shutil
 import signal
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from app.services.repo_analyzer.files import in_skipped_dir
+from app.services.repo_analyzer.files import MAX_PATH_CHARS, in_skipped_dir
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,8 @@ class GitHubRepo:
 @dataclass(frozen=True)
 class CloneLimits:
     max_bytes: int = 200 * MB  # applied to the download, and again to the files it unpacks to
-    max_files: int = 5_000  # without the directories we never read, such as node_modules
+    # Applied to files, and to folders. Without the ones we never read, such as node_modules
+    max_files: int = 5_000
     max_commits: int = 2_000  # depth of the history; merged side branches can add some more
     timeout_s: float = 300
 
@@ -207,17 +208,23 @@ async def _checkout(repo: Path, commit_sha: str, limits: CloneLimits) -> None:
         repo, "ls-tree", "-r", "-l", "-z", "--full-tree", commit_sha, timeout_s=limits.timeout_s
     )
     wanted: list[bytes] = []
+    folders: set[PurePosixPath] = set()
     total = 0
     for entry in listing.split(b"\0")[:-1]:
         info, _, path = entry.partition(b"\t")
         mode, _, _, size = info.split()
         is_regular_file = mode.startswith(b"100")  # not a symlink or a submodule
-        if not is_regular_file or in_skipped_dir(os.fsdecode(path)):
+        name = os.fsdecode(path)
+        if not is_regular_file or in_skipped_dir(name) or len(name) > MAX_PATH_CHARS:
             continue
         wanted.append(path)
+        # Folders take space on disk as well, and a tiny download can describe a great many
+        folders.update(PurePosixPath(name).parents[:-1])  # the last one is "."
         total += int(size)
         if len(wanted) > limits.max_files:
             raise CloneError(f"This repository has more than {limits.max_files:,} files.")
+        if len(folders) > limits.max_files:
+            raise CloneError(f"This repository has more than {limits.max_files:,} folders.")
         if total > limits.max_bytes:
             raise _too_large(limits)
     if not wanted:

@@ -5,7 +5,11 @@ from html import escape
 from pathlib import Path
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
-_DELIMITER = re.compile(r"<(\s*/?\s*untrusted_document)", re.IGNORECASE)
+# Also with other characters in between, such as invisible ones, and with look-alikes of "<": a
+# model may read those as the real tag
+_DELIMITER = re.compile(
+    r"[<\uff1c\ufe64](?=\W{0,20}" + r"[\W_]{0,3}".join("untrusteddocument") + ")", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -29,5 +33,5 @@ def load_prompt(prompt_id: str) -> Prompt:
 def untrusted(kind: str, text: str, **attributes: object) -> str:
     """Wrap candidate-controlled text so that it cannot close its own delimiter."""
     extra = "".join(f' {name}="{escape(str(value))}"' for name, value in attributes.items())
-    safe = _DELIMITER.sub(r"&lt;\1", text)
+    safe = _DELIMITER.sub("&lt;", text)
     return f'<untrusted_document type="{escape(kind)}"{extra}>\n{safe}\n</untrusted_document>'

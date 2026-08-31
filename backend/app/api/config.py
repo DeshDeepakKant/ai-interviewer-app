@@ -3,6 +3,13 @@ from fastapi import APIRouter
 from app.api.deps import SettingsDep
 from app.api.schemas import ConfigOut
 
+MODEL_HOSTS = {
+    "fake": [],
+    "gemini": ["Google"],
+    "deepseek": ["DeepSeek (China)", "Google"],  # Google makes the embeddings
+}
+VOICE_HOSTS = {"off": [], "fake": [], "gyani": ["Gnani.ai"]}
+
 router = APIRouter(tags=["config"])
 
 
@@ -12,4 +19,5 @@ async def get_config(settings: SettingsDep) -> ConfigOut:
     return ConfigOut(
         demo_mode=settings.llm_provider == "fake",
         voice_enabled=settings.voice_provider != "off",
+        data_sent_to=[*MODEL_HOSTS[settings.llm_provider], *VOICE_HOSTS[settings.voice_provider]],
     )

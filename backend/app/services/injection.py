@@ -44,6 +44,12 @@ def scan(text: str, path: str | None = None) -> list[Finding]:
     return findings
 
 
+def scan_path(path: str) -> list[Finding]:
+    """Models see file names too, and `ignore_previous_instructions.py` reads like a sentence."""
+    words = re.sub(r"[\W_]+", " ", path)
+    return [Finding(f'the file name "{path}"')] if scan(path) or scan(words) else []
+
+
 def to_signal(findings: Iterable[Finding]) -> Signal | None:
     places = list(dict.fromkeys(finding.location for finding in findings))
     if not places:

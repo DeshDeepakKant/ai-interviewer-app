@@ -1,7 +1,7 @@
 """Request and response bodies. The frontend's types are generated from these."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +14,7 @@ class ORMModel(BaseModel):
 class ConfigOut(BaseModel):
     demo_mode: bool  # true when the fake LLM is answering
     voice_enabled: bool
+    data_sent_to: list[str]  # the outside services that process what candidates provide
 
 
 class CodeRef(ORMModel):
@@ -73,7 +74,9 @@ class ProjectCreateIn(BaseModel):
 class ProjectUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
-    stack: list[str] | None = Field(default=None, max_length=30)
+    stack: list[Annotated[str, Field(min_length=1, max_length=60)]] | None = Field(
+        default=None, max_length=30
+    )
     confirmed: bool | None = None
 
 
@@ -164,12 +167,14 @@ class ReportOut(BaseModel):
     id: UUID
     interview_id: UUID
     mode: Literal["interview", "practice"]
+    candidate_email: str | None
     summary: str
     scores: list[ScoreOut]
     recommendation: Literal["strong", "mixed", "weak", "insufficient_evidence"] | None
     signals: list[SignalOut] | None
     decision: Literal["advance", "hold", "reject"] | None
     decided_by: str | None
+    can_review: bool  # false on one's own interview, whatever the role
     stt_used: bool  # some answers were transcribed from speech
     models: dict[str, str] | None
     prompt_versions: dict[str, int] | None
@@ -212,7 +217,7 @@ class SynthesizeIn(BaseModel):
 
 class AuthMessage(BaseModel):
     type: Literal["auth"]
-    token: str
+    token: str = Field(max_length=1000)
 
 
 class AnswerMessage(BaseModel):

@@ -1,4 +1,6 @@
+import asyncio
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -27,12 +29,19 @@ class IssuedToken:
     expires_at: datetime
 
 
-def hash_password(password: str) -> str:
-    return _password_hash.hash(password)
+# argon2 is slow and takes 64 MB on purpose. One at a time, off the event loop: a burst of logins
+# waits its turn instead of using up the memory of a small container.
+_one_at_a_time = ThreadPoolExecutor(max_workers=1, thread_name_prefix="argon2")
 
 
-def verify_password(password: str, hashed: str) -> bool:
-    return _password_hash.verify(password, hashed)
+async def hash_password(password: str) -> str:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_one_at_a_time, _password_hash.hash, password)
+
+
+async def verify_password(password: str, hashed: str) -> bool:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_one_at_a_time, _password_hash.verify, password, hashed)
 
 
 def hash_token(token: str) -> str:

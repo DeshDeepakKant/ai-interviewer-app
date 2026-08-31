@@ -1,12 +1,13 @@
 import asyncio
 import hashlib
 from collections.abc import Mapping, Sequence
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import SummaryCache
+from app.db.models import Repo, SummaryCache
 from app.llm.prompting import load_prompt, untrusted
 from app.llm.provider import CallContext, LLMProvider, ModelTier
 from app.llm.schemas import RepoSummary
@@ -16,6 +17,20 @@ TIER: ModelTier = "fast"
 MAX_FILES = 10
 MAX_README_CHARS = 6_000
 CONCURRENCY = 4
+
+
+async def delete_cached_summaries(session: AsyncSession, owner: UUID) -> None:
+    """Everything the cache remembers about one person's code. Call this after deleting a repo.
+
+    Rows do not say which repo they are from, so the person's other repos lose theirs too. Those are
+    simply summarised again.
+
+    An analysis that is still running can then add nothing: it saves a summary only while its repo
+    exists.
+    """
+    await session.execute(
+        delete(SummaryCache).where(SummaryCache.content_hash.startswith(owner.hex))
+    )
 
 
 class Summariser:
@@ -30,10 +45,15 @@ class Summariser:
         llm: LLMProvider,
         session_factory: async_sessionmaker[AsyncSession],
         context: CallContext,
+        *,
+        model: str,  # who writes the summaries, so another model's are not reused
+        owner: UUID,  # whose code it is
     ) -> None:
         self._llm = llm
         self._session_factory = session_factory
         self._context = context
+        self._model = model
+        self._owner = owner
         self._prompt = load_prompt("repo_summarize")
         self._slots = asyncio.Semaphore(CONCURRENCY)
 
@@ -80,8 +100,10 @@ class Summariser:
         )
 
     async def _ask(self, user: str) -> RepoSummary:
+        digest = hashlib.sha256(f"{self._model}\n{user}".encode()).hexdigest()
         key = {
-            "content_hash": hashlib.sha256(user.encode()).hexdigest(),
+            # Starts with the owner, so that a person's rows can be found and deleted
+            "content_hash": self._owner.hex + digest[:32],
             "prompt_version": self._prompt.version,
             "model_tier": TIER,
         }
@@ -99,7 +121,10 @@ class Summariser:
                 context=self._context,
             )
             async with self._session_factory() as session:
-                row = insert(SummaryCache).values(**key, data=result.data.model_dump())
-                await session.execute(row.on_conflict_do_nothing())
-                await session.commit()
+                repo = select(Repo.id).where(Repo.id == self._context.repo_id)
+                # The lock makes a deletion of the repo wait until this is saved
+                if await session.scalar(repo.with_for_update(read=True, key_share=True)):
+                    row = insert(SummaryCache).values(**key, data=result.data.model_dump())
+                    await session.execute(row.on_conflict_do_nothing())
+                    await session.commit()
             return result.data

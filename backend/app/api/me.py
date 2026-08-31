@@ -3,6 +3,7 @@ from sqlalchemy import delete, select
 
 from app.api.deps import CheckpointerDep, CurrentUser, SessionDep
 from app.db.models import Interview, Project, Resume
+from app.services.repo_analyzer.summaries import delete_cached_summaries
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -24,5 +25,6 @@ async def delete_my_data(
         (Resume, Resume.user_id),
     ):
         await session.execute(delete(model).where(owner == user.id))
+    await delete_cached_summaries(session, user.id)
     user.git_emails = []
     await session.commit()

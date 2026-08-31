@@ -6,8 +6,14 @@ Everything else stays `unverified`, which only makes it a good thing to ask abou
 
 import re
 from collections.abc import Sequence
+from uuid import UUID
 
-from app.services.retrieval import ChunkHit
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Claim
+from app.llm.provider import EmbeddingProvider
+from app.services.retrieval import ChunkHit, search_chunks
 
 MIN_COVERAGE = 0.5
 _CODE = re.compile(r"\.(?:py|[cm]?[jt]s|[jt]sx|sql|prisma|graphql)$")
@@ -55,3 +61,26 @@ def supporting_chunks(claim: str, kind: str, hits: Sequence[ChunkHit]) -> list[C
             continue
         supported.append(hit)
     return supported
+
+
+async def match_claims(
+    session: AsyncSession, embeddings: EmbeddingProvider, project_id: UUID, repo_id: UUID
+) -> None:
+    """Look in an analysed repo for the code behind each of the project's claims."""
+    claims = (await session.scalars(select(Claim).where(Claim.project_id == project_id))).all()
+    if not claims:
+        return
+    queries = await embeddings.embed([claim.text for claim in claims], "query")
+    for claim, query in zip(claims, queries, strict=True):
+        hits = await search_chunks(session, [repo_id], query, limit=8)
+        evidence = supporting_chunks(claim.text, claim.kind, hits)[:3]
+        claim.status = "supported" if evidence else "unverified"
+        claim.evidence_chunk_ids = [hit.chunk.id for hit in evidence]
+        claim.evidence = [
+            {
+                "path": hit.chunk.path,
+                "start_line": hit.chunk.start_line,
+                "end_line": hit.chunk.end_line,
+            }
+            for hit in evidence
+        ]

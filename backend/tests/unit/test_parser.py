@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 
 from app.services.repo_analyzer import parser
+from app.services.repo_analyzer.clone import CloneError
+from app.services.repo_analyzer.files import MAX_PATH_CHARS, MAX_TOKENS, load_source_files
 from app.services.repo_analyzer.parser import build_graph, split_lines
 from app.services.repo_analyzer.types import CodeGraph, Language, SourceFile
 
@@ -683,3 +685,76 @@ def test_a_file_that_takes_too_long_keeps_its_file_node(monkeypatch: pytest.Monk
     monkeypatch.setattr(parser, "MAX_PARSE_SECONDS", -1.0)
     graph = graph_of({"a.py": "def f(): pass\n" * 5_000})
     assert [node.key for node in graph.nodes] == ["a.py"]
+
+
+# --- Limits for the whole repo --------------------------------------------------------------------
+
+
+def functions(count: int) -> str:
+    return "".join(f"def f{n}():0\n" for n in range(count))
+
+
+def test_a_flood_of_symbols_ends_the_analysis() -> None:
+    half = functions(parser.MAX_SYMBOLS // 2)
+    files = [source_file("a.py", half), source_file("b.py", half)]
+    assert len(build_graph(files).nodes) == 2 + parser.MAX_SYMBOLS
+    with pytest.raises(CloneError, match="more than 20,000 functions and classes"):
+        build_graph([*files, source_file("c.ts", "function one_more() {}")])
+
+
+def test_a_flood_of_symbols_is_noticed_before_the_file_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(parser, "MAX_SYMBOLS", 10)
+    read = 0
+    define = parser._Reader._define
+
+    def counted(*args: object) -> object:
+        nonlocal read
+        read += 1
+        return define(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(parser._Reader, "_define", counted)
+    with pytest.raises(CloneError):
+        graph_of({"a.py": functions(1_000)})
+    assert read == 11
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"a.py": "".join(f"f{n}()\n" for n in range(200))},
+        {"a.py": "".join(f"import m{n}\n" for n in range(200))},
+        {"a.py": ", ".join(f"x{n}" for n in range(200)) + " = y"},
+        {"a.ts": "".join(f"let x{n} = {{ a: {{}} }};\n" for n in range(200))},
+        # Few names, but each is looked up in every module that is imported with a star
+        {f"m{n}.py": "from nothing import *\n" for n in range(20)}
+        | {
+            "a.py": "".join(f"from m{n} import *\n" for n in range(20))
+            + "".join(f"f{n}()\n" for n in range(20))
+        },
+    ],
+    ids=["calls", "imports", "names", "objects", "lookups"],
+)
+def test_a_flood_of_anything_else_ends_the_analysis(
+    files: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build_graph([source_file(path, text) for path, text in files.items()])
+    monkeypatch.setattr(parser, "MAX_NAMES", 150)
+    with pytest.raises(CloneError, match="more than 150 calls, imports and variables"):
+        graph_of(files)
+
+
+def test_the_analysis_ends_when_it_takes_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parser, "MAX_BUILD_SECONDS", -1.0)
+    with pytest.raises(CloneError, match="took too long"):
+        graph_of({"a.py": "x = 1"})
+
+
+def test_files_that_would_flood_the_parser_are_not_read(tmp_path: Path) -> None:
+    (tmp_path / "numbers.py").write_text("1\n" * MAX_TOKENS)
+    (tmp_path / "long.py").write_text("# a comment of some length, as people write them\n" * 5_000)
+    deep = tmp_path.joinpath(*["d"] * (MAX_PATH_CHARS // 2))
+    deep.mkdir(parents=True)
+    (deep / "a.py").write_text("x = 1\n")
+    assert [file.path for file in load_source_files(tmp_path)] == ["long.py"]

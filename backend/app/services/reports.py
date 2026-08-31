@@ -18,13 +18,10 @@ async def build_report(
 ) -> ReportOut:
     """What this reader may see. Candidates get the AI's assessment, not the review of it."""
     rows = (await session.scalars(select(Score).where(Score.interview_id == interview.id))).all()
+    people = [interview.candidate_id, report.decided_by, *(row.grader_id for row in rows)]
     emails = {
         user.id: user.email
-        for user in await session.scalars(
-            select(User).where(
-                User.id.in_([row.grader_id for row in rows if row.grader_id] + [report.decided_by])
-            )
-        )
+        for user in await session.scalars(select(User).where(User.id.in_(filter(None, people))))
     }
     latest_human: dict[str, Score] = {}
     for row in sorted(rows, key=lambda row: row.updated_at):
@@ -57,6 +54,7 @@ async def build_report(
             "id": report.id,
             "interview_id": interview.id,
             "mode": interview.mode,
+            "candidate_email": emails.get(interview.candidate_id) if for_reviewer else None,
             "summary": report.summary,
             "scores": scores,
             "recommendation": report.recommendation if full else None,
@@ -65,6 +63,7 @@ async def build_report(
             "decided_by": emails.get(report.decided_by)
             if for_reviewer and report.decided_by
             else None,
+            "can_review": for_reviewer and interview.mode == "interview",
             "stt_used": stt_used is not None,
             "models": report.models if full else None,
             "prompt_versions": report.prompt_versions if full else None,

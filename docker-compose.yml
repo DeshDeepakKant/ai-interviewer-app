@@ -64,7 +64,8 @@ services:
 
   worker:
     build: ./backend
-    command: arq app.workers.settings.WorkerSettings --watch app
+    # arq --watch keeps the old modules loaded, so restart the whole process instead
+    command: watchfiles "arq app.workers.settings.WorkerSettings" app
     env_file:
       - path: .env
         required: false

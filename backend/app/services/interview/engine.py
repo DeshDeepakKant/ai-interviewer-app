@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Interview, Turn
-from app.llm.provider import CallContext, LLMError
+from app.llm.provider import CallContext
 from app.runtime import Runtime
 from app.services.interview.followups import (
     decide_action,
@@ -38,6 +38,7 @@ from app.services.interview.questions import generate_question, relevant_chunks
 
 # With less time than this, another question could not be answered properly
 MIN_TIME_FOR_QUESTION_S = 30
+WAITING = ("await_answer",)  # what comes next in a graph that is paused for the candidate
 
 
 class Question(TypedDict):
@@ -146,22 +147,20 @@ class InterviewEngine:
         return await self._run(interview_id, reply)
 
     async def end(self, interview_id: UUID) -> Step:
-        """End now. This must work even while the LLM is failing."""
-        try:
-            step = await self._run(interview_id, None)
-            if not step.ended:
-                reply = Reply(type="end", text="", spoken=False, stt_confidence=None)
-                step = await self._run(interview_id, reply)
-            return step
-        except LLMError:
-            async with self._runtime.session_factory() as session:
-                await self._close(session, await session.get_one(Interview, interview_id))
-            return Step(question=None, feedback=None, ended=True)
+        """End now, without the model: it may be slow, failing or out of budget."""
+        snapshot = await self._graph.aget_state(_config(interview_id))
+        if snapshot.next == WAITING:
+            reply = Reply(type="end", text="", spoken=False, stt_confidence=None)
+            return await self._run(interview_id, reply)
+        # Not started, or stopped at a failed node: running the graph would ask the model again
+        async with self._runtime.session_factory() as session:
+            await self._close(session, await session.get_one(Interview, interview_id))
+        return Step(question=None, feedback=None, ended=True)
 
     async def _run(self, interview_id: UUID, reply: Reply | None) -> Step:
-        config: RunnableConfig = {"configurable": {"thread_id": str(interview_id)}}
+        config = _config(interview_id)
         snapshot = await self._graph.aget_state(config)
-        waiting = snapshot.next == ("await_answer",)
+        waiting = snapshot.next == WAITING
         if waiting and reply is not None:
             await self._graph.ainvoke(Command(resume=reply), config, durability="sync")
         elif not snapshot.values:
@@ -177,7 +176,8 @@ class InterviewEngine:
             ended=not snapshot.next,
         )
 
-    # --- nodes. Each may run again after a crash, so every write is idempotent.
+    # --- nodes. Each may run again after a crash, so every write is idempotent. None keeps a
+    # transaction open while a model answers: that takes minutes at worst, and the pool is small.
 
     async def _plan(self, state: State, config: RunnableConfig) -> State:
         async with self._runtime.session_factory() as session:
@@ -211,6 +211,7 @@ class InterviewEngine:
             while position < len(state["topics"]) and self._may_continue(interview, tokens):
                 topic = state["topics"][position]
                 chunks = await relevant_chunks(session, self._runtime.embeddings, topic)
+                await session.commit()
                 asked = await generate_question(
                     self._runtime.llm,
                     topic,
@@ -393,6 +394,10 @@ class InterviewEngine:
         # If the node is being re-run, the newly generated question replaces the unseen one
         await session.execute(row.on_conflict_do_update(index_elements=["id"], set_=values))
         await session.commit()
+
+
+def _config(interview_id: UUID) -> RunnableConfig:
+    return {"configurable": {"thread_id": str(interview_id)}}
 
 
 def _turn_id(interview_id: UUID, idx: int) -> UUID:

@@ -86,6 +86,20 @@ def test_reusing_a_refresh_token_ends_every_session(client: TestClient) -> None:
         assert response.status_code == 401
 
 
+def test_signing_out_ends_that_session_on_the_server_too(client: TestClient) -> None:
+    register(client)
+    here, elsewhere = login(client), login(client)
+    body = {"refresh_token": here["refresh_token"]}
+    assert client.post(f"{AUTH}/logout", json=body).status_code == 204
+    other = client.post(f"{AUTH}/refresh", json={"refresh_token": elsewhere["refresh_token"]})
+    assert other.status_code == 200
+    assert client.post(f"{AUTH}/refresh", json=body).status_code == 401
+
+
+def test_signing_out_with_a_token_nobody_issued_is_harmless(client: TestClient) -> None:
+    assert client.post(f"{AUTH}/logout", json={"refresh_token": "garbage"}).status_code == 204
+
+
 def test_access_token_cannot_refresh(client: TestClient) -> None:
     register(client)
     token = login(client)["access_token"]

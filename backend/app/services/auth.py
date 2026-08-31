@@ -1,4 +1,3 @@
-import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -39,9 +38,7 @@ class AuthService:
         self._settings = settings
 
     async def register(self, email: str, password: str) -> User:
-        # argon2 is deliberately slow, so keep it off the event loop
-        password_hash = await asyncio.to_thread(hash_password, password)
-        user = User(email=email.lower(), password_hash=password_hash)
+        user = User(email=email.lower(), password_hash=await hash_password(password))
         self._session.add(user)
         try:
             await self._session.commit()
@@ -52,7 +49,8 @@ class AuthService:
     async def login(self, email: str, password: str) -> TokenPair:
         user = await self._session.scalar(select(User).where(User.email == email.lower()))
         expected = user.password_hash if user else DUMMY_PASSWORD_HASH
-        matches = await asyncio.to_thread(verify_password, password, expected)
+        await self._session.commit()  # do not keep a connection while waiting for a turn to hash
+        matches = await verify_password(password, expected)
         if user is None or not matches:
             raise InvalidCredentialsError
         return await self._issue_pair(user)
@@ -82,6 +80,18 @@ class AuthService:
             await self._session.commit()
             raise InvalidTokenError("refresh token already used")
         return await self._issue_pair(user)
+
+    async def logout(self, refresh_token: str) -> None:
+        """Make this token useless, wherever a copy of it may be."""
+        await self._session.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.token_hash == hash_token(refresh_token),
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=datetime.now(UTC))
+        )
+        await self._session.commit()
 
     async def _issue_pair(self, user: User) -> TokenPair:
         access = issue_token(user.id, "access", self._settings)

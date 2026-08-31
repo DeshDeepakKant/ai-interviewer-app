@@ -3,20 +3,22 @@
 import asyncio
 import hashlib
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import batched
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import uuid7
-from app.db.models import Claim, CodeChunk, CodeEdge, CodeNode, Project, Repo, User
+from app.db.base import Base, uuid7
+from app.db.models import CodeChunk, CodeEdge, CodeNode, Project, Repo, User
 from app.llm.provider import CallContext
 from app.llm.schemas import RepoSummary
 from app.runtime import Runtime
-from app.services.injection import scan, to_signal
+from app.services.injection import scan, scan_path, to_signal
 from app.services.repo_analyzer.authorship import (
     authored_share,
     authorship_signals,
@@ -25,17 +27,17 @@ from app.services.repo_analyzer.authorship import (
     line_authors,
 )
 from app.services.repo_analyzer.chunker import make_chunks
-from app.services.repo_analyzer.claims import supporting_chunks
+from app.services.repo_analyzer.claims import match_claims
 from app.services.repo_analyzer.clone import CloneError, clone
-from app.services.repo_analyzer.files import load_source_files
+from app.services.repo_analyzer.files import MAX_TOTAL_CHARS, load_source_files
 from app.services.repo_analyzer.hotspots import Hotspot, centrality, rank_hotspots
 from app.services.repo_analyzer.parser import build_graph
 from app.services.repo_analyzer.summaries import Summariser
 from app.services.repo_analyzer.types import Chunk, CodeGraph, Signal, SourceFile
-from app.services.retrieval import search_chunks
 
-# Bounds embedding cost on very large repos. The candidate's own code is kept first.
-MAX_CHUNKS = 3_000
+# Bounds what one analysis can cost: $0.77 of embeddings, and ten minutes of the 100 texts a
+# minute that Gemini's free tier allows. The candidate's own code is kept first.
+MAX_CHUNKS = 1_000
 INSERT_BATCH = 1_000
 
 
@@ -55,6 +57,7 @@ class Checkout:
 class Target:
     repo_id: UUID
     project_id: UUID
+    user_id: UUID
     url: str
     emails: list[str]
 
@@ -84,15 +87,30 @@ async def analyze(runtime: Runtime, repo_id: UUID) -> None:
     await _set_stage(runtime, repo_id, "Summarising the important parts")
     by_node = {chunk.node_key: chunk for chunk in reversed(chunks) if chunk.node_key}
     to_summarise = [by_node[h.node_key] for h in hotspots if h.node_key in by_node]
-    summariser = Summariser(runtime.llm, runtime.session_factory, CallContext(repo_id=repo_id))
+    summariser = Summariser(
+        runtime.llm,
+        runtime.session_factory,
+        CallContext(repo_id=repo_id),
+        model=f"{runtime.settings.llm_provider}:{runtime.settings.llm_model_fast}",
+        owner=target.user_id,
+    )
     summaries, overview = await summariser.summarise(to_summarise, checkout.files)
 
     await _set_stage(runtime, repo_id, "Matching resume claims to code")
     async with runtime.session_factory() as session:
         await _store_code(
-            session, repo_id, graph, node_shares, hotspots, chunks, chunk_shares, vectors, summaries
+            session,
+            repo_id,
+            graph,
+            node_shares,
+            hotspots,
+            chunks,
+            chunk_shares,
+            vectors,
+            summaries,
+            _embed_model(runtime),
         )
-        await _match_claims(session, runtime, target)
+        await match_claims(session, runtime.embeddings, target.project_id, repo_id)
         repo = await session.get_one(Repo, repo_id)
         repo.commit_sha = checkout.commit_sha
         repo.summary = overview.summary
@@ -120,14 +138,14 @@ async def analyze(runtime: Runtime, repo_id: UUID) -> None:
 async def _load_target(runtime: Runtime, repo_id: UUID) -> Target:
     async with runtime.session_factory() as session:
         row = await session.execute(
-            select(Repo.url, Project.id, User.git_emails, User.email)
+            select(Repo.url, Project.id, User.id, User.git_emails, User.email)
             .join(Project, Repo.project_id == Project.id)
             .join(User, Project.user_id == User.id)
             .where(Repo.id == repo_id)
         )
-        url, project_id, git_emails, account_email = row.one()
+        url, project_id, user_id, git_emails, account_email = row.one()
     # Until the candidate confirms their git emails, the account email is the best guess
-    return Target(repo_id, project_id, url, git_emails or [account_email])
+    return Target(repo_id, project_id, user_id, url, git_emails or [account_email])
 
 
 async def _set_stage(runtime: Runtime, repo_id: UUID, stage: str) -> None:
@@ -143,6 +161,11 @@ async def _read_checkout(runtime: Runtime, target: Target) -> Checkout:
         cloned = await clone(target.url, root)
         await _set_stage(runtime, target.repo_id, "Reading files and history")
         files = await asyncio.to_thread(load_source_files, root)
+        if sum(len(file.text) for file in files) > MAX_TOTAL_CHARS:
+            raise CloneError(
+                "This repository is too large to analyse: "
+                f"it has more than {MAX_TOTAL_CHARS // 1_000_000} MB of source code."
+            )
         if not any(file.language != "other" for file in files):
             raise CloneError("No Python, JavaScript or TypeScript code was found in this repo.")
         authors = await line_authors(root, [file.path for file in files])
@@ -160,12 +183,17 @@ async def _read_checkout(runtime: Runtime, target: Target) -> Checkout:
 
 
 def _planted_instructions(files: Sequence[SourceFile]) -> list[Signal]:
-    signal = to_signal(finding for file in files for finding in scan(file.text, file.path))
+    signal = to_signal(
+        finding
+        for file in files
+        for finding in (*scan_path(file.path), *scan(file.text, file.path))
+    )
     return [signal] if signal else []
 
 
-def content_hash(chunk: Chunk) -> str:
-    return hashlib.sha256(embedding_text(chunk).encode()).hexdigest()
+def content_hash(chunk: Chunk, model: str) -> str:
+    """Includes the model: another model's vectors are not comparable with this one's."""
+    return hashlib.sha256(f"{model}\n{embedding_text(chunk)}".encode()).hexdigest()
 
 
 def embedding_text(chunk: Chunk) -> str:
@@ -178,16 +206,24 @@ async def _embed(
     runtime: Runtime, repo_id: UUID, chunks: Sequence[Chunk]
 ) -> dict[Chunk, Sequence[float]]:
     """Embed the chunks, reusing vectors from the previous analysis where the code is the same."""
+    model = _embed_model(runtime)
     async with runtime.session_factory() as session:
         rows = await session.execute(
             select(CodeChunk.content_hash, CodeChunk.embedding).where(CodeChunk.repo_id == repo_id)
         )
         known: dict[str, Sequence[float]] = {digest: vector for digest, vector in rows}
-    new = {content_hash(c): embedding_text(c) for c in chunks if content_hash(c) not in known}
+    hashes = {chunk: content_hash(chunk, model) for chunk in chunks}
+    new = {hashes[c]: embedding_text(c) for c in chunks if hashes[c] not in known}
     if new:
         vectors = await runtime.embeddings.embed(list(new.values()), "document")
         known |= dict(zip(new, vectors, strict=True))
-    return {chunk: known[content_hash(chunk)] for chunk in chunks}
+    return {chunk: known[hashes[chunk]] for chunk in chunks}
+
+
+def _embed_model(runtime: Runtime) -> str:
+    """Whose vectors these are. Every real chat provider shares the one embedding model."""
+    settings = runtime.settings
+    return "fake" if settings.llm_provider == "fake" else settings.embed_model
 
 
 async def _store_code(
@@ -200,6 +236,7 @@ async def _store_code(
     chunk_shares: dict[Chunk, float],
     vectors: dict[Chunk, Sequence[float]],
     summaries: dict[Chunk, RepoSummary],
+    embed_model: str,
 ) -> None:
     """Replace the previous analysis in one transaction."""
     for table in (CodeChunk, CodeEdge, CodeNode):
@@ -224,7 +261,7 @@ async def _store_code(
         }
         for node in graph.nodes
     ]
-    edges = [
+    edges = (  # there can be 400,000, so their rows are made one batch at a time
         {
             "repo_id": repo_id,
             "src_node_id": ids[edge.src_key],
@@ -232,7 +269,7 @@ async def _store_code(
             "kind": edge.kind,
         }
         for edge in graph.edges
-    ]
+    )
     rows = [
         {
             "repo_id": repo_id,
@@ -241,35 +278,15 @@ async def _store_code(
             "start_line": chunk.start_line,
             "end_line": chunk.end_line,
             "content": chunk.content,
-            "content_hash": content_hash(chunk),
+            "content_hash": content_hash(chunk, embed_model),
             "authored_share": chunk_shares[chunk],
             "summary": summaries[chunk].summary if chunk in summaries else None,
             "embedding": vectors[chunk],
         }
         for chunk in chunks
     ]
-    for model, values in ((CodeNode, nodes), (CodeEdge, edges), (CodeChunk, rows)):
-        for start in range(0, len(values), INSERT_BATCH):
-            await session.execute(insert(model), values[start : start + INSERT_BATCH])
-
-
-async def _match_claims(session: AsyncSession, runtime: Runtime, target: Target) -> None:
-    claims = (
-        await session.scalars(select(Claim).where(Claim.project_id == target.project_id))
-    ).all()
-    if not claims:
-        return
-    queries = await runtime.embeddings.embed([claim.text for claim in claims], "query")
-    for claim, query in zip(claims, queries, strict=True):
-        hits = await search_chunks(session, [target.repo_id], query, limit=8)
-        evidence = supporting_chunks(claim.text, claim.kind, hits)[:3]
-        claim.status = "supported" if evidence else "unverified"
-        claim.evidence_chunk_ids = [hit.chunk.id for hit in evidence]
-        claim.evidence = [
-            {
-                "path": hit.chunk.path,
-                "start_line": hit.chunk.start_line,
-                "end_line": hit.chunk.end_line,
-            }
-            for hit in evidence
-        ]
+    tables: list[tuple[type[Base], Iterable[dict[str, Any]]]]
+    tables = [(CodeNode, nodes), (CodeEdge, edges), (CodeChunk, rows)]
+    for model, values in tables:
+        for batch in batched(values, INSERT_BATCH):
+            await session.execute(insert(model), list(batch))

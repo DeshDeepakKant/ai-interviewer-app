@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
@@ -6,8 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 
+from app.api import interviews
 from app.llm.fake import FakeLLMProvider
-from app.llm.provider import LLMError
+from app.llm.provider import LLMBudgetError, LLMError, LLMQuotaError
 from tests.support.replies import GOOD_ANSWER, interview_replies
 from tests.support.seed import Seeded
 
@@ -173,6 +175,63 @@ def test_an_ai_outage_is_reported_and_the_answer_is_kept(
         use_llm(FakeLLMProvider(interview_replies("next_topic")))
     with connect(client, interview_id) as ws:
         authenticate(ws, headers)
+        assert receive_until(ws, "question")[-1]["turn_id"] != question["turn_id"]
+
+
+@pytest.mark.parametrize(
+    "exc", [LLMBudgetError(), LLMQuotaError("The free quota is used up. Try again tomorrow.")]
+)
+def test_when_the_ai_is_used_up_for_today_the_candidate_is_told_so_and_can_end(
+    client: TestClient, sign_in: SignIn, seed: Seed, use_llm: UseLLM, exc: LLMError
+) -> None:
+    class UsedUp(FakeLLMProvider):
+        async def generate_json(self, **kwargs: Any) -> Any:
+            if self.calls:  # after the first question
+                raise exc
+            return await super().generate_json(**kwargs)
+
+    headers = sign_in()
+    use_llm(UsedUp(interview_replies("next_topic")))
+    with connect(client, create(client, headers, seed())) as ws:
+        authenticate(ws, headers)
+        answer(ws, receive_until(ws, "question")[-1])
+        assert ws.receive_json() == {
+            "type": "error",
+            "code": "ai_unavailable",
+            "message": str(exc),
+        }
+        ws.send_json({"type": "end"})
+        assert receive_until(ws, "ended")
+
+
+def test_a_step_that_takes_too_long_is_cut_off_and_can_be_repeated(
+    client: TestClient,
+    sign_in: SignIn,
+    seed: Seed,
+    use_llm: UseLLM,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Otherwise it would outlive its lock, and a second step could start beside it."""
+
+    class Stuck(FakeLLMProvider):
+        async def generate_json(self, **kwargs: Any) -> Any:
+            if kwargs["prompt_id"] == "followup_decide" and not self.calls[1:]:
+                await super().generate_json(**kwargs)
+                await asyncio.sleep(60)
+            return await super().generate_json(**kwargs)
+
+    headers = sign_in()
+    use_llm(Stuck(interview_replies("next_topic")))
+    with connect(client, create(client, headers, seed())) as ws:
+        authenticate(ws, headers)
+        question = receive_until(ws, "question")[-1]
+        with monkeypatch.context() as impatient:
+            impatient.setattr(interviews, "STEP_TIMEOUT_S", 0.5)
+            answer(ws, question)
+            error = ws.receive_json()
+        assert error["code"] == "ai_unavailable"
+        assert "Your answer is saved" in error["message"]
+        answer(ws, question)
         assert receive_until(ws, "question")[-1]["turn_id"] != question["turn_id"]
 
 

@@ -39,6 +39,7 @@ async def relevant_chunks(
     ).all()
     chunks = sorted(own, key=lambda chunk: ids.index(chunk.id))[:MAX_CHUNKS]
     if len(chunks) < MAX_CHUNKS:
+        await session.commit()  # do not keep a connection while waiting for the embedding service
         [query] = await embeddings.embed([topic["claim"] or topic["title"]], "query")
         hits = await search_chunks(
             session,
@@ -109,7 +110,8 @@ async def generate_question(
             problems.append("this question was already asked")
         if not problems:
             return AskedQuestion(result.data, tokens)
-        feedback = "\n\nYour previous question was rejected:\n- " + "\n- ".join(problems)
+        listed = "\n".join(f"- {problem}" for problem in problems)
+        feedback = "\n\nYour previous question was rejected:\n" + untrusted("problems", listed)
     return None
 
 
@@ -135,7 +137,8 @@ def _render(
         for chunk in chunks
     ]
     if previous:
-        parts.append("Questions already asked:\n" + "\n".join(f"- {q}" for q in previous))
+        asked = "\n".join(f"- {question}" for question in previous)
+        parts.append("Questions already asked:\n" + untrusted("questions", asked))
     return "\n\n".join(parts)
 
 

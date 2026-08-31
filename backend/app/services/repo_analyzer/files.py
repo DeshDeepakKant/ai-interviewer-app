@@ -8,6 +8,11 @@ from app.services.repo_analyzer.secret_scan import redact
 from app.services.repo_analyzer.types import Language, SourceFile
 
 MAX_FILE_BYTES = 1024 * 1024
+MAX_TOTAL_CHARS = 20_000_000  # of all files together, which are in memory at once
+MAX_PATH_CHARS = 200
+# Words and symbols in one file. The parser takes up to 300 bytes of memory for each, and nobody
+# writes this many by hand.
+MAX_TOKENS = 150_000
 
 _SKIPPED_DIRS = frozenset(
     """
@@ -56,6 +61,7 @@ _GENERATED_HEADER = re.compile(
     re.IGNORECASE,
 )
 _HEADER_CHARS = 600
+_TOKEN = re.compile(r"\w+|[^\w\s]|\n")
 # Hand-written code averages 30 to 40 characters a line
 _MINIFIED_LINE_LENGTH = 250
 _MINIFIED_MIN_CHARS = 2_000
@@ -70,9 +76,11 @@ def load_source_files(root: Path) -> list[SourceFile]:
     """Read the analysable files under `root`, sorted by path. Blocking: run it in a thread.
 
     For every file, `text.splitlines()` matches the lines of `git blame` one to one.
+    Reading stops once there are more than MAX_TOTAL_CHARS, which is for the caller to refuse.
     """
     root = root.resolve()
-    files = []
+    files: list[SourceFile] = []
+    total = 0
     for folder, dirs, names in os.walk(root):  # doesn't follow symlinked directories
         dirs[:] = [name for name in dirs if not _is_skipped_dir(name)]
         for name in names:
@@ -85,6 +93,9 @@ def load_source_files(root: Path) -> list[SourceFile]:
                 continue
             redacted, _ = redact(text, path)
             files.append(SourceFile(path=path, language=language, text=redacted))
+            total += len(redacted)
+            if total > MAX_TOTAL_CHARS:
+                return files
     return sorted(files, key=lambda file: file.path)
 
 
@@ -101,8 +112,9 @@ def _is_skipped_dir(name: str) -> bool:
 def _language(path: str) -> Language | None:
     """The language of a file worth reading, or None for a file to ignore."""
     # Paths are shown to people and put into prompts. This rejects line breaks, other control
-    # characters and names that aren't valid UTF-8.
-    if not path.isprintable():
+    # characters and names that aren't valid UTF-8. Real paths are far shorter than the limit, but
+    # git takes thousands of nested folders, and the parser remembers each folder of each file.
+    if not path.isprintable() or len(path) > MAX_PATH_CHARS:
         return None
     name = PurePosixPath(path.lower())
     if name.suffix in _LANGUAGES:
@@ -130,6 +142,8 @@ def _read_text(file: Path, root: Path) -> str | None:
 
 def _is_generated(name: str, text: str) -> bool:
     if _GENERATED_NAMES.fullmatch(name.lower()) or _GENERATED_HEADER.search(text[:_HEADER_CHARS]):
+        return True
+    if len(text) > MAX_TOKENS and sum(1 for _ in _TOKEN.finditer(text)) > MAX_TOKENS:
         return True
     lines = text.count("\n") + 1
     return len(text) >= _MINIFIED_MIN_CHARS and len(text) / lines > _MINIFIED_LINE_LENGTH
