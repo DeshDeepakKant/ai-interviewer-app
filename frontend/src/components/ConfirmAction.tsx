@@ -9,6 +9,7 @@ interface ConfirmActionProps {
   confirm: string
   cancel: string
   danger?: boolean
+  onOpen?: () => void
   /** Closes the panel when it resolves; shows the error when it rejects. */
   onConfirm: () => Promise<unknown>
 }
@@ -21,6 +22,7 @@ export function ConfirmAction({
   confirm,
   cancel,
   danger,
+  onOpen,
   onConfirm,
 }: ConfirmActionProps) {
   const id = useId()
@@ -57,7 +59,13 @@ export function ConfirmAction({
 
   if (!open) {
     return (
-      <Button ref={triggerRef} onClick={() => setOpen(true)}>
+      <Button
+        ref={triggerRef}
+        onClick={() => {
+          setOpen(true)
+          onOpen?.()
+        }}
+      >
         {trigger}
       </Button>
     )
@@ -67,7 +75,7 @@ export function ConfirmAction({
       role="alertdialog"
       aria-labelledby={`${id}-question`}
       aria-describedby={detail ? `${id}-detail` : undefined}
-      className="w-full max-w-prose rounded-inset bg-soft p-4"
+      className="w-full max-w-prose rounded-inset border border-rule bg-raised p-4"
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !busy) close()
       }}

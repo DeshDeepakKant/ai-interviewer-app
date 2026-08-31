@@ -7,7 +7,10 @@ import { BrowserRouter } from 'react-router'
 import { createQueryClient } from './api/queries'
 import { App } from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { applyTheme } from './lib/theme'
 import './index.css'
+
+applyTheme()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('index.html has no #root element')

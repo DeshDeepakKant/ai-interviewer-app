@@ -7,7 +7,9 @@ import { startSession } from '../api/session'
 import { Button, linkClass } from '../components/Button'
 import { ErrorText, Notice } from '../components/Feedback'
 import { Field } from '../components/Field'
+import { Brand } from '../components/Layout'
 import type { LoginState } from './guards'
+import { PasswordField } from './PasswordField'
 
 const MIN_PASSWORD = 10
 const MAX_PASSWORD = 128
@@ -47,78 +49,84 @@ export function AuthPage({ mode }: { mode: keyof typeof COPY }) {
   const copy = COPY[mode]
   const { expired, from } = (useLocation().state ?? {}) as LoginState
   return (
-    <div className="grid gap-x-10 gap-y-8 pt-8 lg:min-h-[min(42rem,calc(100dvh-7rem))] lg:grid-cols-[minmax(0,1fr)_25rem] lg:grid-rows-[1fr_auto]">
+    <div className="grid lg:min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <title>{`${copy.title} · AI Interviewer`}</title>
-      <section aria-labelledby="pitch" className="px-1 sm:px-2 lg:pt-6">
-        <h2
-          id="pitch"
-          className="max-w-[12em] text-[2.5rem] leading-[1.02] tracking-[-0.03em] sm:text-6xl xl:text-[4.25rem]"
-        >
-          An interview about the code you wrote.
-        </h2>
-        <p className="mt-5 max-w-[34em] text-lg text-muted">
-          It reads your repositories, asks about specific lines, and writes a report with the
-          evidence for every score.
-        </p>
+      <section aria-labelledby="auth-title" className="flex flex-col bg-sheet px-5 py-6 sm:px-10">
+        <Brand />
+        <div className="mx-auto my-auto w-full max-w-[24rem] py-10">
+          <h1 id="auth-title" className="text-2xl leading-tight">
+            {copy.title}
+          </h1>
+          <p className="mt-1.5 text-muted">
+            {copy.other}{' '}
+            <Link to={copy.otherPath} state={{ from }} className={linkClass}>
+              {copy.otherLink}
+            </Link>
+          </p>
+          {expired && (
+            <Notice className="mt-5">
+              <p role="status">Your session has ended. Sign in to carry on where you left off.</p>
+            </Notice>
+          )}
+          <AuthForm key={mode} mode={mode} />
+        </div>
       </section>
-
-      <section
-        aria-labelledby="auth-title"
-        className="act flex flex-col p-(--pad) lg:col-start-2 lg:row-span-2 lg:row-start-1"
-      >
-        <h1 id="auth-title" className="text-2xl">
-          {copy.title}
-        </h1>
-        {expired && (
-          <Notice className="mt-4">
-            <p role="status">Your session has ended. Sign in to carry on where you left off.</p>
-          </Notice>
-        )}
-        <AuthForm key={mode} mode={mode} />
-        <p className="mt-6 text-muted">
-          {copy.other}{' '}
-          <Link to={copy.otherPath} state={{ from }} className={linkClass}>
-            {copy.otherLink}
-          </Link>
-        </p>
-        <p className="mt-auto hidden pt-10 text-2xl leading-tight font-[600] [font-stretch:112%] lg:block">
-          The AI recommends.
-          <br />A person decides.
-        </p>
-      </section>
-
-      <figure className="arrives sheet self-end py-5 sm:py-6">
-        <figcaption className="flex flex-wrap justify-between gap-x-6 px-(--pad) text-sm text-muted">
-          What a question looks like
-          <code className="font-mono text-[0.8125rem]">{EXAMPLE.path}</code>
-        </figcaption>
-        <ol className="mt-3">
-          {EXAMPLE.code.map((line, index) => {
-            const number = EXAMPLE.firstLine + index
-            const selected = EXAMPLE.selected.includes(number)
-            return (
-              <li key={number} className={`code-line ${selected ? 'selected' : 'text-muted'}`}>
-                <span aria-hidden="true" className="pr-4 text-right opacity-70 select-none">
-                  {number}
-                </span>
-                <code>{line}</code>
-              </li>
-            )
-          })}
-        </ol>
-        <p className="mt-5 max-w-[38em] px-(--pad) text-lg leading-snug font-[550] sm:text-xl">
-          This worker marks a job done before it deletes the checkout. What happens if the process
-          dies between the two?
-        </p>
-      </figure>
+      <Pitch />
     </div>
+  )
+}
+
+/** What this is, shown with a real question rather than described. */
+function Pitch() {
+  return (
+    <section
+      aria-labelledby="pitch"
+      className="flex flex-col justify-center border-t border-rule px-5 py-10 sm:px-10 lg:border-t-0 lg:border-l lg:px-14 xl:px-20"
+    >
+      <div className="mx-auto w-full max-w-[38rem]">
+        <h2 id="pitch" className="text-2xl leading-tight">
+          An interview about the code you wrote
+        </h2>
+        <p className="mt-2 text-muted">
+          It reads your repositories, asks about specific lines, and gives the evidence for every
+          score.
+        </p>
+        <figure className="arrives sheet mt-7 overflow-hidden">
+          <figcaption className="border-b border-rule px-(--pad) py-2.5 text-sm text-muted">
+            An example question, about the selected lines of{' '}
+            <code className="font-mono text-[0.8125rem] text-ink">{EXAMPLE.path}</code>
+          </figcaption>
+          <ol className="overflow-x-auto py-3">
+            {EXAMPLE.code.map((line, index) => {
+              const number = EXAMPLE.firstLine + index
+              const selected = EXAMPLE.selected.includes(number)
+              return (
+                <li
+                  key={number}
+                  className={`code-line grid-cols-[2.25rem_minmax(0,1fr)] pl-1 sm:grid-cols-[3.25rem_minmax(0,1fr)] sm:pl-4 ${selected ? 'selected' : 'text-muted'}`}>
+                  <span aria-hidden="true" className="pr-3 text-right select-none sm:pr-4">
+                    {number}
+                  </span>
+                  <code>{line}</code>
+                </li>
+              )
+            })}
+          </ol>
+          <p className="border-t border-rule px-(--pad) py-4 text-[1.0625rem] leading-snug font-[600]">
+            This worker marks a job done before it deletes the checkout. What happens if the process
+            dies between the two?
+          </p>
+        </figure>
+        <p className="mt-7 font-[600]">The AI recommends. A person decides.</p>
+      </div>
+    </section>
   )
 }
 
 function AuthForm({ mode }: { mode: keyof typeof COPY }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [problems, setProblems] = useState<Problems>({})
   const registering = mode === 'register'
 
   // On success the session becomes active and the SignedOutOnly guard moves on from this page
@@ -132,31 +140,32 @@ function AuthForm({ mode }: { mode: keyof typeof COPY }) {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
-    const tooShort = registering && password.length < MIN_PASSWORD
-    setPasswordError(tooShort ? `Use at least ${MIN_PASSWORD} characters.` : null)
-    if (!tooShort) submit.mutate()
+    const found = problemsWith(email.trim(), password, registering)
+    setProblems(found)
+    if (!found.email && !found.password) submit.mutate()
   }
 
   return (
-    <form onSubmit={onSubmit} className="mt-6 space-y-5">
+    <form noValidate onSubmit={onSubmit} className="mt-6 space-y-5">
       <Field
         label="Email"
         type="email"
         name="email"
         autoComplete="email"
+        autoFocus
         required
+        error={problems.email}
         value={email}
         onChange={(event) => setEmail(event.target.value)}
       />
-      <Field
+      <PasswordField
         label="Password"
-        type="password"
         name="password"
         autoComplete={registering ? 'new-password' : 'current-password'}
         required
         maxLength={MAX_PASSWORD}
         hint={registering ? `${MIN_PASSWORD} to ${MAX_PASSWORD} characters` : undefined}
-        error={passwordError}
+        error={problems.password}
         value={password}
         onChange={(event) => setPassword(event.target.value)}
       />
@@ -167,6 +176,22 @@ function AuthForm({ mode }: { mode: keyof typeof COPY }) {
       </Button>
     </form>
   )
+}
+
+interface Problems {
+  email?: string
+  password?: string
+}
+
+/** The server has the last word on both; this only saves a round trip. */
+function problemsWith(email: string, password: string, registering: boolean): Problems {
+  const found: Problems = {}
+  if (!/^\S+@\S+$/.test(email)) found.email = 'Enter your email address, like name@example.com.'
+  if (!password) found.password = 'Enter your password.'
+  if (registering && password.length < MIN_PASSWORD) {
+    found.password = `Use at least ${MIN_PASSWORD} characters.`
+  }
+  return found
 }
 
 const list = new Intl.ListFormat('en-GB')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { githubUrl, parseCodeRef } from './codeRef'
+import { githubUrl, parseCodeRef, parseRepoUrl } from './codeRef'
 
 describe('parseCodeRef', () => {
   it('reads a path and line range', () => {
@@ -34,5 +34,19 @@ describe('githubUrl', () => {
 
   it('gives no link before the code was analysed', () => {
     expect(githubUrl({ url: 'https://github.com/a/b', commit_sha: null }, lines)).toBeNull()
+  })
+})
+
+describe('parseRepoUrl', () => {
+  it('names a repository and links to it', () => {
+    expect(parseRepoUrl('https://github.com/asha/queue.git')).toEqual({
+      name: 'asha/queue',
+      href: 'https://github.com/asha/queue',
+    })
+  })
+
+  it('gives nothing for any other address', () => {
+    expect(parseRepoUrl('javascript:alert(1)//github.com/a/b')).toBeNull()
+    expect(parseRepoUrl('https://github.com/asha')).toBeNull()
   })
 })

@@ -55,7 +55,27 @@ describe('signing in', () => {
 
     await user.type(screen.getByLabelText('Password'), ' no more')
     await user.click(screen.getByRole('button', { name: 'Create account' }))
-    await waitFor(() => expect(path()).toBe('/projects'))
+    await waitFor(() => expect(path()).toBe('/dashboard'))
+  })
+
+  it('says in the form what is missing', async () => {
+    const calls = mockApi({})
+    const { user } = renderApp('/register', { signedIn: false })
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(screen.getByLabelText('Email')).toHaveAccessibleDescription(/Enter your email address/)
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription(/Use at least 10/)
+    expect(callsTo(calls, 'POST /auth/register')).toHaveLength(0)
+  })
+
+  it('shows the password on request', async () => {
+    mockApi({})
+    const { user } = renderApp('/login', { signedIn: false })
+    const password = screen.getByLabelText('Password')
+    expect(password).toHaveAttribute('type', 'password')
+    await user.click(screen.getByRole('button', { name: 'Show password' }))
+    expect(password).toHaveAttribute('type', 'text')
+    await user.click(screen.getByRole('button', { name: 'Hide password' }))
+    expect(password).toHaveAttribute('type', 'password')
   })
 
   it('names the services that get the candidate’s data before they register', async () => {
@@ -97,7 +117,9 @@ describe('signing in', () => {
       'POST /auth/login': TOKENS,
     })
     const { user, queryClient } = renderApp('/review?mode=practice')
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    // One is for narrow screens and one for wide ones; the stylesheet shows either
+    const [signOut] = await screen.findAllByRole('button', { name: 'Sign out' })
+    await user.click(signOut as HTMLElement)
     await waitFor(() => expect(path()).toBe('/login'))
     expect(queryClient.getQueryData(['review'])).toBeUndefined()
 
@@ -110,8 +132,8 @@ describe('signing in', () => {
 
 describe('roles', () => {
   it.each<[Role, string, string]>([
-    ['candidate', '/', '/projects'],
-    ['candidate', '/review', '/projects'],
+    ['candidate', '/', '/dashboard'],
+    ['candidate', '/review', '/dashboard'],
     ['reviewer', '/', '/review'],
     ['reviewer', '/projects', '/review'],
     ['reviewer', '/interviews/interview-1', '/review'],

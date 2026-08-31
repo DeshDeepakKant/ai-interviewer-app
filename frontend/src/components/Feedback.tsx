@@ -15,7 +15,7 @@ export function Working({ children, className = '' }: { children: ReactNode; cla
 
 export function Loading({ children }: { children: ReactNode }) {
   return (
-    <div role="status" className="py-4">
+    <div role="status" className="py-6">
       <Working>{children}</Working>
     </div>
   )
@@ -36,7 +36,7 @@ export function ErrorText({ error }: { error: unknown }) {
 
 export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
-    <div className="py-2">
+    <div className="pb-2">
       <ErrorText error={error} />
       <Button className="mt-3" onClick={onRetry}>
         Try again
@@ -46,7 +46,7 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
 }
 
 const TONES = {
-  plain: 'bg-soft text-ink',
+  plain: 'bg-raised text-ink',
   caution: 'bg-caution-wash text-caution',
 }
 

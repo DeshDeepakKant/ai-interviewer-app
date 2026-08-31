@@ -25,7 +25,7 @@ export function useSession(): Session {
   return { status: 'loading' }
 }
 
-/** Reviewers and admins work from the review list, candidates from their own projects. */
+/** Reviewers and admins work from the review list, candidates from their dashboard. */
 export const isReviewer = (user: User) => user.role === 'reviewer' || user.role === 'admin'
 export const isCandidate = (user: User) => user.role === 'candidate' || user.role === 'admin'
-export const homeFor = (user: User) => (isReviewer(user) ? '/review' : '/projects')
+export const homeFor = (user: User) => (isReviewer(user) ? '/review' : '/dashboard')
