@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, SessionDep, require_role
@@ -72,16 +72,24 @@ async def patch_decision(
 
 @router.get("/reviewer/interviews", tags=["reviewer"])
 async def list_reviewer_interviews(
-    reviewer: Reviewer, session: SessionDep
+    reviewer: Reviewer,
+    session: SessionDep,
+    before: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
 ) -> list[ReviewerInterviewOut]:
-    rows = await session.execute(
+    """Newest first. For the next page, pass the last id of this one as `before`."""
+    query = (
         select(Interview, User.email, Report)
         .join(User, Interview.candidate_id == User.id)
         .outerjoin(Report, Report.interview_id == Interview.id)
-        .where(Interview.mode == "interview")
-        .order_by(Interview.id.desc())
-        .limit(200)
+        # One that was never opened has nothing to review, and costs its creator nothing
+        .where(Interview.mode == "interview", Interview.status != "created")
+        .order_by(Interview.id.desc())  # the ids are UUIDv7, so this is the order of creation
+        .limit(limit)
     )
+    if before is not None:
+        query = query.where(Interview.id < before)
+    rows = await session.execute(query)
     return [
         ReviewerInterviewOut.model_validate(
             {

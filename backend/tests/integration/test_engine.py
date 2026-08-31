@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -6,11 +6,14 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from app.core.config import EMBED_DIM
 from app.db.models import Interview, Turn, User
-from app.llm.fake import FakeLLMProvider
-from app.llm.provider import LLMError
+from app.db.session import create_session_factory
+from app.llm.fake import FakeEmbeddingProvider, FakeLLMProvider
+from app.llm.provider import EmbedTask, LLMError
+from app.llm.recorder import DbCallRecorder
 from app.runtime import Runtime
 from app.services.interview.checkpoints import open_checkpointer
 from app.services.interview.engine import InterviewEngine, Step
@@ -197,3 +200,59 @@ async def test_ending_works_during_an_ai_outage(
         await reply(engine, interview_id, await engine.resume(interview_id))
     assert (await engine.end(interview_id)).ended
     assert (await session.get_one(Interview, interview_id)).status == "scoring"
+
+
+@pytest.mark.parametrize("started", [False, True])
+async def test_ending_asks_the_model_for_nothing(
+    make_engine: Callable[..., InterviewEngine],
+    interview_id: UUID,
+    session: AsyncSession,
+    started: bool,
+) -> None:
+    """Neither for a first question, nor for a step that failed earlier."""
+    if started:
+        engine = make_engine(Flaky(interview_replies("next_topic")))
+        with pytest.raises(LLMError):
+            await reply(engine, interview_id, await engine.resume(interview_id))
+    unused = FakeLLMProvider({})
+    assert (await make_engine(unused).end(interview_id)).ended
+    assert unused.calls == []
+    interview = await session.get_one(Interview, interview_id)
+    assert interview.status == "scoring"
+    assert interview.started_at and interview.ended_at
+
+
+@pytest.fixture
+async def one_connection(runtime: Runtime) -> AsyncIterator[AsyncEngine]:
+    """A pool in which nobody may keep a connection while somebody else needs one."""
+    engine = create_async_engine(
+        runtime.settings.database_url, pool_size=1, max_overflow=0, pool_timeout=1
+    )
+    yield engine
+    await engine.dispose()
+
+
+async def test_no_connection_is_held_while_a_model_answers(
+    runtime: Runtime, checkpointer: Any, interview_id: UUID, one_connection: AsyncEngine
+) -> None:
+    calls: list[tuple[str, int]] = []
+
+    class Model(FakeLLMProvider):
+        async def generate_json(self, **kwargs: Any) -> Any:
+            calls.append((kwargs["prompt_id"], one_connection.pool.checkedout()))  # type: ignore[attr-defined]
+            return await super().generate_json(**kwargs)
+
+    class Embeddings(FakeEmbeddingProvider):
+        async def embed(self, texts: Sequence[str], task: EmbedTask) -> list[list[float]]:
+            calls.append(("embed", one_connection.pool.checkedout()))  # type: ignore[attr-defined]
+            return await super().embed(texts, task)
+
+    sessions = create_session_factory(one_connection)
+    llm = Model(interview_replies("followup", "harder", "next_topic"), DbCallRecorder(sessions))
+    watched = replace(runtime, session_factory=sessions, llm=llm, embeddings=Embeddings(EMBED_DIM))
+    engine = InterviewEngine(watched, checkpointer, Clock())
+    step = await engine.resume(interview_id)
+    while not step.ended:
+        step = await reply(engine, interview_id, step)
+
+    assert set(calls) == {("question_gen", 0), ("embed", 0), ("followup_decide", 0)}

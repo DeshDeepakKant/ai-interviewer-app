@@ -10,7 +10,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import TextCipher
-from app.db.models import CodeChunk, EvalLabel, Interview, Project, Resume, Turn
+from app.db.models import CodeChunk, EvalLabel, Interview, Project, Resume, Turn, User
 from app.llm.fake import FakeLLMProvider
 from app.runtime import Runtime
 from app.services.scoring import score_interview
@@ -161,6 +161,34 @@ def test_failed_scoring_is_visible(
     assert client.get(f"{INTERVIEWS}/{interview_id}/report", headers=headers).status_code == 404
 
 
+@pytest.mark.parametrize("by_reviewer", [False, True])
+def test_a_failed_scoring_can_be_repeated(
+    client: TestClient,
+    sign_in: SignIn,
+    finish_interview: Finish,
+    run_jobs: RunJobs,
+    by_reviewer: bool,
+) -> None:
+    headers = sign_in()
+    reviewer = sign_in("meera@example.com", role="reviewer")
+    who = reviewer if by_reviewer else headers
+    interview_id, turn_id = finish_interview(headers)
+    url = f"{INTERVIEWS}/{interview_id}"
+    run_jobs(replies={"rubric_score": [{"nonsense": 1}]})
+    ended_at = client.get(url, headers=headers).json()["ended_at"]
+
+    assert client.post(f"{url}/score", headers=sign_in("ravi@example.com")).status_code == 404
+    again = client.post(f"{url}/score", headers=who)
+    assert again.status_code == 202
+    assert (again.json()["status"], again.json()["error"]) == ("scoring", None)
+    assert again.json()["ended_at"] == ended_at
+
+    run_jobs(replies={"rubric_score": [rubric(score(turn_id))]})
+    assert get_report(client, interview_id, headers)["scores"][0]["score"] == 3
+    done = client.post(f"{url}/score", headers=who)
+    assert (done.status_code, done.json()["status"]) == (202, "done")
+
+
 SIGNAL = {"kind": "single_large_commit", "title": "One commit", "explanation": "Common."}
 
 
@@ -174,6 +202,7 @@ def test_candidates_do_not_see_the_review(
 
     full = get_report(client, interview_id, reviewer)
     assert full["recommendation"] == "mixed"
+    assert full["candidate_email"] == "asha@example.com"
     assert full["signals"] == [SIGNAL]
     assert full["models"]["question_gen"] == "fake"
     assert full["prompt_versions"]["rubric_score"] >= 1
@@ -183,7 +212,8 @@ def test_candidates_do_not_see_the_review(
     client.patch(f"{reviews}/decision", json={"decision": "advance"}, headers=reviewer)
 
     limited = get_report(client, interview_id, headers)
-    for hidden in ("recommendation", "signals", "decision", "decided_by", "models"):
+    reviewer_only = ("candidate_email", "recommendation", "signals", "decision", "decided_by")
+    for hidden in (*reviewer_only, "models", "prompt_versions"):
         assert limited[hidden] is None
     assert limited["scores"][0]["human"] is None
     assert limited["scores"][0]["score"] == 3
@@ -317,3 +347,63 @@ async def test_deleting_my_data_removes_every_trace(
     threads = await session.scalars(text("SELECT DISTINCT thread_id FROM checkpoints"))
     assert list(threads) == [kept]
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+
+
+def test_an_admin_is_not_offered_a_review_of_their_own_interview(
+    client: TestClient, sign_in: SignIn, finish_interview: Finish, run_jobs: RunJobs
+) -> None:
+    admin = sign_in(role="admin")
+    reviewer = sign_in("meera@example.com", role="reviewer")
+    interview_id, turn_id = finish_interview(admin)
+    run_jobs(replies={"rubric_score": [rubric(score(turn_id))]})
+
+    assert get_report(client, interview_id, admin)["can_review"] is False
+    assert get_report(client, interview_id, reviewer)["can_review"] is True
+
+
+async def test_the_reviewers_list_has_pages_and_leaves_out_what_was_never_opened(
+    client: TestClient, sign_in: SignIn, session: AsyncSession
+) -> None:
+    await asyncio.to_thread(sign_in)
+    reviewer = await asyncio.to_thread(sign_in, "meera@example.com", role="reviewer")
+    candidate_id = await session.scalar(select(User.id).where(User.email == "asha@example.com"))
+    shown = ["active", "scoring", "failed", "done", "done"]
+    interviews = [
+        Interview(
+            candidate_id=candidate_id,
+            mode=mode,
+            status=status,
+            time_limit_s=900,
+            token_budget=1,
+            project_ids=[],
+            project_names=["DocChat"],
+        )
+        for mode, status in [
+            *(("interview", status) for status in shown),
+            ("interview", "created"),
+            ("practice", "done"),
+        ]
+    ]
+    session.add_all(interviews)
+    await session.commit()
+    newest_first = sorted((str(item.id) for item in interviews[: len(shown)]), reverse=True)
+
+    def page(**params: Any) -> list[str]:
+        response = client.get("/api/v1/reviewer/interviews", params=params, headers=reviewer)
+        assert response.status_code == 200, response.text
+        return [item["id"] for item in response.json()]
+
+    assert page() == newest_first
+    assert page(limit=2) == newest_first[:2]
+    assert page(limit=2, before=newest_first[1]) == newest_first[2:4]
+    assert page(limit=2, before=newest_first[3]) == newest_first[4:]
+    assert page(before=newest_first[4]) == []
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 101}, {"before": "yesterday"}])
+def test_the_reviewers_list_refuses_nonsense(
+    client: TestClient, sign_in: SignIn, params: dict[str, Any]
+) -> None:
+    reviewer = sign_in("meera@example.com", role="reviewer")
+    response = client.get("/api/v1/reviewer/interviews", params=params, headers=reviewer)
+    assert response.status_code == 422

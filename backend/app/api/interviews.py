@@ -1,21 +1,32 @@
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from pydantic import BaseModel, TypeAdapter, ValidationError
-from sqlalchemy import select
+from redis.asyncio import Redis
+from redis.exceptions import LockError
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     CurrentUser,
-    EngineDep,
     QueueDep,
     SessionDep,
     SettingsDep,
+    get_engine,
     limit_by_user,
 )
 from app.api.schemas import (
@@ -34,7 +45,7 @@ from app.api.schemas import (
 )
 from app.core.security import InvalidTokenError, read_token
 from app.db.models import Interview, Project, Role, User
-from app.llm.provider import LLMError
+from app.llm.provider import LLMBudgetError, LLMError, LLMQuotaError
 from app.services.interview.engine import InterviewEngine, Step, time_left_s
 from app.services.interview.inputs import has_authored_code
 from app.services.jobs import JobQueue
@@ -43,7 +54,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 
 AUTH_TIMEOUT_S = 10
-LOCK_TIMEOUT_S = 300  # longer than any single engine step
+LOCK_TIMEOUT_S = 300
+# Once its lock has expired a step may no longer be the only one, so it is cut off before that
+STEP_TIMEOUT_S = LOCK_TIMEOUT_S - 10
+# How long a request to end the interview waits for a step that is running. A step takes as long
+# as the model does: seconds as a rule, minutes on a bad day. After this the reply is "try again":
+# breaking in could lose the answer being judged, and many proxies hang up after 60 s anyway.
+END_WAIT_S = 45
 CLIENT_MESSAGE: TypeAdapter[AnswerMessage | EndMessage] = TypeAdapter(AnswerMessage | EndMessage)
 
 
@@ -124,9 +141,13 @@ async def create_interview(
 
 @router.get("")
 async def list_interviews(user: CurrentUser, session: SessionDep) -> list[InterviewOut]:
+    """The latest 100. Building a list of thousands would hold up everybody's requests."""
     rows: Sequence[Interview] = (
         await session.scalars(
-            select(Interview).where(Interview.candidate_id == user.id).order_by(Interview.id.desc())
+            select(Interview)
+            .where(Interview.candidate_id == user.id)
+            .order_by(Interview.id.desc())
+            .limit(100)
         )
     ).all()
     return [to_out(interview) for interview in rows]
@@ -141,20 +162,82 @@ async def get_interview(interview: ReadableInterview, session: SessionDep) -> In
     )
 
 
-@router.post("/{interview_id}/end")
+@asynccontextmanager
+async def one_step_at_a_time(
+    redis: Redis, interview_id: UUID, wait_s: float | None = None
+) -> AsyncIterator[None]:
+    """Hold this while the engine runs: two tabs or requests must not move one interview at once.
+
+    Raises LockError if another step is still running after `wait_s`.
+    """
+    lock = redis.lock(
+        f"interview:{interview_id}",
+        timeout=LOCK_TIMEOUT_S,
+        sleep=0.5,  # between attempts: a crowd of waiting tabs must not keep Redis busy
+        blocking_timeout=wait_s,
+    )
+    async with lock, asyncio.timeout(STEP_TIMEOUT_S):
+        yield
+
+
+@router.post("/{interview_id}/end", dependencies=[Depends(limit_by_user("ends", 30, 3600))])
 async def end_interview(
     interview: ReadableInterview,
     user: CurrentUser,
     session: SessionDep,
-    engine: EngineDep,
     queue: QueueDep,
+    request: Request,
 ) -> InterviewOut:
     if interview.candidate_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Interview not found")
+    # No transaction may stay open from here on. It would keep a connection while the engine needs
+    # its own, and creating LangGraph's tables on first use waits for every open one to finish.
+    await session.commit()
+    engine = await get_engine(request)
+    try:
+        async with one_step_at_a_time(request.app.state.redis, interview.id, END_WAIT_S):
+            await session.refresh(interview)
+            await session.commit()
+            if interview.status in ("created", "active"):
+                await engine.end(interview.id)
+                await queue.score_interview(interview.id)
+    except LockError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The AI is still busy with this interview. Try again in a moment.",
+        ) from exc
+    await session.refresh(interview)
+    return to_out(interview)
+
+
+@router.post(
+    "/{interview_id}/score",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(limit_by_user("scorings", 10, 3600))],
+)
+async def score_again(
+    interview: ReadableInterview, session: SessionDep, queue: QueueDep
+) -> InterviewOut:
+    """Repeat a scoring that failed. If it is under way or done already, nothing changes."""
     if interview.status in ("created", "active"):
-        await engine.end(interview.id)
-        await queue.score_interview(interview.id)
-        await session.refresh(interview)
+        raise HTTPException(status.HTTP_409_CONFLICT, "This interview has not ended yet.")
+    # Checked and changed in one statement, so that a double click queues one job
+    claimed = await session.scalar(
+        update(Interview)
+        .where(Interview.id == interview.id, Interview.status == "failed")
+        .values(status="scoring", error=None)
+        .returning(Interview.id)
+    )
+    await session.commit()
+    await session.refresh(interview)
+    if claimed:
+        try:
+            await queue.score_interview(interview.id)
+        except Exception:
+            interview.status = "failed"
+            interview.error = "The scoring could not be queued. Try again."
+            await session.commit()
+            raise
     return to_out(interview)
 
 
@@ -246,8 +329,7 @@ class _Connection:
     async def _advance(self, message: AnswerMessage | EndMessage | None) -> Step | None:
         """Run the engine, then tell the client where things stand. None if the AI failed."""
         try:
-            # One step at a time per interview, even with two tabs open
-            async with self._state.redis.lock(f"interview:{self._id}", timeout=LOCK_TIMEOUT_S):
+            async with one_step_at_a_time(self._state.redis, self._id):
                 interview = await self._load()
                 if interview.status not in ("created", "active"):
                     return Step(question=None, feedback=None, ended=True)
@@ -263,13 +345,14 @@ class _Connection:
                     step = await self._engine.end(self._id)
                 else:
                     step = await self._engine.resume(self._id)
-        except LLMError:
+        except (LLMError, TimeoutError) as exc:
             logger.exception("interview %s: the AI failed", self._id)
-            text = (
-                "The AI did not respond. Your answer is saved. Send it again to continue."
-                if isinstance(message, AnswerMessage)
-                else "The AI did not respond. Reload the page to try again."
-            )
+            if isinstance(exc, LLMBudgetError | LLMQuotaError):
+                text = str(exc)  # there is no point in trying again today
+            elif isinstance(message, AnswerMessage):
+                text = "The AI did not respond. Your answer is saved. Send it again to continue."
+            else:
+                text = "The AI did not respond. Reload the page to try again."
             await _send(self._websocket, ErrorMessage(code="ai_unavailable", message=text))
             return None
         if step.ended:
