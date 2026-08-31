@@ -6,13 +6,19 @@ import type { User } from './api/types'
 import { AuthPage } from './auth/AuthPage'
 import { RequireRole, RequireSession, SignedOutOnly } from './auth/guards'
 import { homeFor, isCandidate, isReviewer } from './auth/useSession'
-import { CandidateHome } from './candidate/CandidateHome'
 import { linkClass } from './components/Button'
-import { Layout } from './components/Layout'
+import { Layout, Workspace } from './components/Layout'
 import { PageHeader } from './components/Section'
+import { DashboardPage } from './dashboard/DashboardPage'
 import { InterviewPage } from './interview/InterviewPage'
+import { InterviewsPage } from './interviews/InterviewsPage'
+import { NewInterviewPage } from './interviews/NewInterviewPage'
+import { ProjectPage } from './projects/ProjectPage'
+import { ProjectsPage } from './projects/ProjectsPage'
 import { ReportPage } from './report/ReportPage'
+import { ResumePage } from './resume/ResumePage'
 import { ReviewPage } from './review/ReviewPage'
+import { SettingsPage } from './settings/SettingsPage'
 
 export function App() {
   useClearCacheBetweenUsers()
@@ -25,16 +31,27 @@ export function App() {
         </Route>
         <Route element={<RequireSession />}>
           <Route index element={<Home />} />
+          {/* An interview has the whole screen, without the navigation */}
           <Route element={<RequireRole allow={isCandidate} />}>
-            <Route path="projects" element={<CandidateHome />} />
             <Route path="interviews/:interviewId" element={<InterviewPage />} />
           </Route>
-          <Route path="interviews/:interviewId/report" element={<ReportPage />} />
-          <Route element={<RequireRole allow={isReviewer} />}>
-            <Route path="review" element={<ReviewPage />} />
+          <Route element={<Workspace />}>
+            <Route element={<RequireRole allow={isCandidate} />}>
+              <Route path="dashboard" element={<DashboardPage />} />
+              <Route path="projects" element={<ProjectsPage />} />
+              <Route path="projects/:projectId" element={<ProjectPage />} />
+              <Route path="resume" element={<ResumePage />} />
+              <Route path="interviews" element={<InterviewsPage />} />
+              <Route path="interviews/new" element={<NewInterviewPage />} />
+            </Route>
+            <Route path="interviews/:interviewId/report" element={<ReportPage />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route element={<RequireRole allow={isReviewer} />}>
+              <Route path="review" element={<ReviewPage />} />
+            </Route>
+            <Route path="*" element={<NotFound />} />
           </Route>
         </Route>
-        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   )
@@ -47,13 +64,11 @@ function Home() {
 function NotFound() {
   return (
     <PageHeader title="There is no page here">
-      <p className="mt-3 text-lg text-muted">
-        Check the address, or{' '}
-        <Link to="/" className={linkClass}>
-          go to the start page
-        </Link>
-        .
-      </p>
+      Check the address, or{' '}
+      <Link to="/" className={linkClass}>
+        go to the start page
+      </Link>
+      .
     </PageHeader>
   )
 }
