@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
+from starlette.websockets import WebSocketDisconnect
 
 from app.api import interviews
 from app.llm.demo import DEMO_REPLIES
@@ -66,13 +67,21 @@ def test_a_full_text_interview_over_websocket(
             questions.append(last)
             answer(ws, last)
             messages = receive_until(ws, "question", "ended")
-            assert messages[0]["type"] == "status"
+            # While the next question is written, the interviewer speaks already
+            speaks = messages[-1]["type"] == "question" and not messages[-1]["followup"]
+            kinds = ["remark"] * speaks + ["status", messages[-1]["type"]]
+            assert [message["type"] for message in messages] == kinds
+            if speaks:
+                assert messages[0]["text"] == messages[-1]["remark"]
             assert "feedback" not in {message["type"] for message in messages}
             last = messages[-1]
 
     assert len(questions) == 5
     assert all(question["citations"] for question in questions)
     assert "expected_points" not in questions[0]
+    assert questions[0]["remark"].startswith("Hello")
+    assert questions[0]["time_s"] == 300
+    assert "That was the last question." in last["remark"]
     assert [(question["focus"], question["followup"]) for question in questions] == [
         ("claim_substantiation", False),
         ("claim_substantiation", True),
@@ -87,6 +96,7 @@ def test_a_full_text_interview_over_websocket(
     assert (detail["topics_covered"], detail["topics_total"]) == (3, 3)
     assert len(detail["turns"]) == 10
     assert [turn["focus"] for turn in detail["turns"][:2]] == ["claim_substantiation", None]
+    assert [turn["remark"] for turn in detail["turns"][:2]] == [questions[0]["remark"], None]
     assert not {"expected_points", "followup_json"} & set(detail["turns"][0])
     assert (detail["questions_answered"], detail["overall"], detail["areas_assessed"]) == (
         5,
@@ -101,6 +111,74 @@ def test_a_full_text_interview_over_websocket(
     assert listed["overall"] == report["overall"] is not None
     assert listed["areas_assessed"] == len(report["scores"]) > 0
     assert len(report["questions"]) == 5
+    assert report["questions"][0]["remark"] == questions[0]["remark"]
+
+
+def test_the_first_words_come_before_the_first_question(
+    client: TestClient, sign_in: SignIn, seed: Seed
+) -> None:
+    headers = sign_in()
+    with connect(client, create(client, headers, seed())) as ws:
+        authenticate(ws, headers)
+        remark, status, question = receive_until(ws, "question")
+    assert remark == {"type": "remark", "text": question["remark"]}
+    assert status["type"] == "status"
+
+
+def test_a_question_that_is_out_of_time_needs_no_answer(
+    client: TestClient, sign_in: SignIn, seed: Seed, run_jobs: Callable[..., None]
+) -> None:
+    headers = sign_in()
+    interview_id = create(client, headers, seed())
+    with connect(client, interview_id) as ws:
+        authenticate(ws, headers)
+        question = receive_until(ws, "question")[-1]
+        silence = {"type": "answer", "turn_id": question["turn_id"], "text": ""}
+        ws.send_json(silence)
+        assert ws.receive_json()["code"] == "bad_message"  # an answer has to say something
+        ws.send_json(silence | {"out_of_time": True})
+        remark, *_, following = receive_until(ws, "question")
+        assert "our time for this question" in remark["text"]
+        assert following["topic"] != question["topic"]
+        ws.send_json({"type": "end"})
+        ended = receive_until(ws, "ended")[-1]
+        assert "report is being prepared" in ended["remark"]
+    with connect(client, interview_id) as ws:
+        authenticate(ws, headers)
+        assert receive_until(ws, "ended")[-1]["remark"] is None
+
+    run_jobs()
+    report = client.get(f"{INTERVIEWS}/{interview_id}/report", headers=headers).json()
+    first = report["questions"][0]
+    assert (first["outcome"], first["comment"]) == (
+        "skipped",
+        "The time for this question ran out.",
+    )
+
+
+def test_leaving_while_the_interviewer_speaks_loses_nothing(
+    client: TestClient,
+    sign_in: SignIn,
+    seed: Seed,
+    use_llm: UseLLM,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = sign_in()
+    interview_id = create(client, headers, seed())
+    use_llm(FakeLLMProvider(interview_replies("next_topic")))
+    send = interviews._send
+
+    async def gone(websocket: Any, message: Any) -> None:
+        if message.type == "remark":
+            raise WebSocketDisconnect(1006)
+        await send(websocket, message)
+
+    monkeypatch.setattr(interviews, "_send", gone)
+    with connect(client, interview_id) as ws:
+        authenticate(ws, headers)
+        question = receive_until(ws, "question")[-1]
+        answer(ws, question)
+        assert receive_until(ws, "question")[-1]["turn_id"] != question["turn_id"]
 
 
 def test_reconnecting_repeats_the_current_question(
@@ -128,7 +206,7 @@ def test_practice_mode_gives_feedback_after_each_answer(
         authenticate(ws, headers)
         question = receive_until(ws, "question")[-1]
         answer(ws, question)
-        feedback = ws.receive_json()
+        feedback = receive_until(ws, "feedback")[-1]
     assert feedback == {
         "type": "feedback",
         "turn_id": question["turn_id"],
@@ -151,10 +229,12 @@ def test_asking_what_a_question_means_gives_no_feedback(
         assert [message["type"] for message in messages] == ["status", "question"]
         repeated = messages[-1]
         assert repeated["text"] == f"In other words: {question['text']}"
+        assert repeated["remark"] == "Of course, let me put it differently."
         assert (repeated["focus"], repeated["followup"]) == (question["focus"], True)
 
         answer(ws, repeated, "I don't know, next question please")
-        feedback, *_ = receive_until(ws, "question")
+        remark, feedback, *_ = receive_until(ws, "question")
+        assert remark["text"].startswith("No problem.")
         assert (feedback["type"], feedback["covered_points"]) == ("feedback", [])
         assert feedback["missing_points"]
 

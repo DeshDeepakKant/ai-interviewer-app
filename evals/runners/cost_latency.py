@@ -25,9 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Interview, LLMCall, RepoJob, Turn
 from evals.runners.report import Metric
 
-# The calls that make the next question: judging an answer (which also writes any follow-up)
-# and writing a new question. rubric_score runs after the interview, so it is not part of a turn.
-QUESTION_PROMPTS = ("followup_decide", "question_gen")
+# The calls that make the next question: judging an answer (which also writes any follow-up),
+# replying to a doubt and writing a new question. rubric_score runs after the interview, so it is
+# not part of a turn.
+QUESTION_PROMPTS = ("followup_decide", "doubt_reply", "question_gen")
 NO_DATA = "no data yet"
 
 

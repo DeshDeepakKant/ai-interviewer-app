@@ -345,7 +345,7 @@ def _render(turns: Sequence[Turn]) -> str:
     chose those names.
 
     An exchange in which the candidate asked what the question meant is left out. The question
-    after it asks the same thing in simpler words.
+    after it asks the same thing again.
     """
     parts = []
     for question, reply in exchanges(turns):

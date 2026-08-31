@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_BODY_BYTES = 11 * 1024 * 1024  # leaves room for the form around the recording
-REQUESTS_PER_MINUTE = 20
+# Every question is read aloud, and an answer is written down at each of its pauses
+REQUESTS_PER_MINUTE = 60
 UNAVAILABLE = "The speech service did not respond. You can type your answer instead."
 
 

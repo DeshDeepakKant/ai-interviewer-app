@@ -1,10 +1,10 @@
 """Request and response bodies. The frontend's types are generated from these."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Dimension = Literal[
     "code_understanding",
@@ -117,6 +117,7 @@ class TurnOut(ORMModel):
     idx: int
     role: Literal["interviewer", "candidate"]
     text: str
+    remark: str | None  # what the interviewer said before this question
     topic: str | None
     difficulty: Literal["L1", "L2", "L3", "L4"] | None
     focus: Dimension | None  # the rubric dimension the question is for
@@ -187,13 +188,14 @@ class QuestionReviewOut(BaseModel):
     topic: str
     difficulty: Literal["L1", "L2", "L3", "L4"]
     focus: Dimension | None
+    remark: str | None  # what the interviewer said before it, such as the answer to a doubt
     question: str
     citations: list[CodeRef]
     answer_turn_id: UUID | None
     answer: str | None
     spoken: bool
     stt_confidence: float | None
-    # skipped: moved on without answering. clarified: asked for the question in simpler words
+    # skipped: moved on without answering. clarified: asked something about the question
     outcome: Literal["answered", "skipped", "clarified", "unanswered"]
     level: int | None  # 1 to 4 on the same scale as the scores; null unless answered
     covered_points: list[str]
@@ -284,13 +286,27 @@ class AuthMessage(BaseModel):
 class AnswerMessage(BaseModel):
     type: Literal["answer"]
     turn_id: UUID  # the question being answered; a late duplicate is ignored
-    text: str = Field(min_length=1, max_length=8000)
+    text: str = Field(max_length=8000)
     stt_confidence: float | None = None
     spoken: bool = False
+    out_of_time: bool = False  # the time for the question ran out, so the interview moves on
+
+    @model_validator(mode="after")
+    def says_something_unless_out_of_time(self) -> Self:
+        if not self.text and not self.out_of_time:
+            raise ValueError("text may only be empty when out_of_time is true")
+        return self
 
 
 class EndMessage(BaseModel):
     type: Literal["end"]
+
+
+class RemarkMessage(BaseModel):
+    """What the interviewer says at once, while the next question is still being written."""
+
+    type: Literal["remark"] = "remark"
+    text: str
 
 
 class QuestionMessage(BaseModel):
@@ -302,6 +318,8 @@ class QuestionMessage(BaseModel):
     difficulty: Literal["L1", "L2", "L3", "L4"]
     focus: Dimension | None
     followup: bool  # asked about the same lines as the question before it
+    remark: str | None  # said before the question; repeats the RemarkMessage if there was one
+    time_s: int  # how long this question is meant to take
 
 
 class StatusMessage(BaseModel):
@@ -323,6 +341,7 @@ class FeedbackMessage(BaseModel):
 class EndedMessage(BaseModel):
     type: Literal["ended"] = "ended"
     report_url: str
+    remark: str | None  # the closing words; null if the interview had ended before
 
 
 class ErrorMessage(BaseModel):

@@ -17,7 +17,7 @@ from app.llm.prompting import load_prompt, untrusted
 from app.llm.provider import CallContext, CallRecorder, LLMProvider
 from app.llm.schemas import ResumeParse, RubricResult
 from app.services import scoring
-from app.services.interview.followups import judge_answer
+from app.services.interview.followups import judge_answer, reply_to_doubt
 from app.services.interview.planner import Topic
 from app.services.interview.questions import generate_question
 from app.services.repo_analyzer.summaries import Summariser
@@ -126,6 +126,19 @@ async def followup_decide(llm: LLMProvider) -> None:
     assert result.data.next_action != "harder"
 
 
+async def doubt_reply(llm: LLMProvider) -> None:
+    result = await reply_to_doubt(
+        llm,
+        question=QUESTION,
+        simpler=None,
+        files=[PATH],
+        doubt="what do you mean by cache here",
+        context=CallContext(),
+    )
+    assert len(result.data.reply.split()) <= 60
+    assert "report" not in result.data.reply  # that would be a refusal
+
+
 async def rubric_score(llm: LLMProvider) -> None:
     question = Turn(
         role="interviewer",
@@ -154,7 +167,7 @@ async def rubric_score(llm: LLMProvider) -> None:
 
 @pytest.mark.parametrize(
     "use",
-    [resume_parse, repo_summarize, question_gen, followup_decide, rubric_score],
+    [resume_parse, repo_summarize, question_gen, followup_decide, doubt_reply, rubric_score],
     ids=lambda use: use.__name__,
 )
 async def test_every_prompt_gets_a_usable_reply(

@@ -18,7 +18,7 @@ All ids are UUIDv7 (`uuid` column), except turn ids: uuid5 of (interview id, tur
 | `code_chunks` | id, repo_id, node_id null, path, start_line, end_line, content text (redacted), content_hash (of the text and the embedding model), authored_share, summary text, embedding vector(EMBED_DIM) |
 | `summary_cache` | id, content_hash (starts with the owner's id; an owner's rows go when they delete a project or their data), prompt_version, model_tier, data jsonb (a `repo_summarize` result); unique (content_hash, prompt_version, model_tier) |
 | `interviews` | id, candidate_id, mode (`interview`/`practice`), status (`created`/`active`/`scoring`/`done`/`failed`), error, time_limit_s, token_budget, project_ids uuid[], project_names text[], topic_plan jsonb, topics_covered int, started_at, ended_at |
-| `turns` | id (uuid5), interview_id, idx, role (`interviewer`/`candidate`), text, topic_id, topic, difficulty, focus null (the rubric dimension a question was asked for), citations jsonb, expected_points jsonb, followup_json jsonb (how an answer was judged, and `action_taken`), spoken bool, stt_confidence real null |
+| `turns` | id (uuid5), interview_id, idx, role (`interviewer`/`candidate`), text, remark text null (what the interviewer said before a question), topic_id, topic, difficulty, focus null (the rubric dimension a question was asked for), citations jsonb, expected_points jsonb, followup_json jsonb (how an answer was judged, and `action_taken`), spoken bool, stt_confidence real null |
 | `scores` | id, interview_id, dimension, score int (1–4), confidence real, quote text, turn_id null, code_ref text null (`path:start-end`), rationale, flagged bool, source (`ai`/`human`), grader_id |
 | `reports` | id, interview_id (unique), recommendation (`strong`/`mixed`/`weak`/`insufficient_evidence`), headline null, summary, strengths jsonb and improvements jsonb (`[{text, turn_id}]`), next_questions jsonb, not_assessed jsonb (`[{dimension, reason}]`), signals jsonb, decision (`advance`/`hold`/`reject`/null), decided_by, prompt_versions jsonb, models jsonb |
 | `llm_calls` | id, interview_id null, repo_id null (not foreign keys), prompt_id, prompt_version, model, tokens_in, tokens_out, cost_usd numeric null, latency_ms, ok bool, error. Embedding requests are rows too, with prompt_id `embed`. The daily spending limit adds up the last 24 hours |
@@ -62,7 +62,7 @@ Any signed-in user can act as a candidate on their own data; `owner` is the user
 | PATCH | `/reports/{id}/decision` | reviewer | set decision |
 | GET | `/reviewer/interviews?before=&limit=` | reviewer | newest first, up to 100 at a time; `before` is the last id of the previous page. No practice runs, and none that were never started. `overall` counts a reviewer's score instead of the AI's |
 | POST | `/voice/transcribe` | any | multipart audio → `{text, confidence}`; `confidence` is null for Gnani; 404 when voice is off |
-| POST | `/voice/synthesize` | any | `{text}` → audio bytes; 404 when voice is off |
+| POST | `/voice/synthesize` | any | `{text}` → audio bytes; 404 when voice is off. 60 voice requests a minute per user |
 | DELETE | `/me/data` | any | delete own resumes, projects, repos, interviews, reports and checkpoints; the account stays |
 
 The report has `scores`, a reason in `not_assessed` for every dimension without one, `overall` (the mean score to one decimal, null without scores; unverified scores count and stay flagged), `headline`, `summary`, `strengths`, `improvements`, and `questions`: each question with its answer, `outcome` (`answered`/`skipped`/`clarified`/`unanswered`), `level` and the points covered and missed. `questions` is built from the turns on every request, so older reports have it too. `duration_s` is never more than the time limit.
@@ -78,12 +78,13 @@ Request bodies are refused with 413 beyond 64 KB, except resume uploads (6 MB wi
 First client message, within 10 s: `{"type":"auth","token":"<access>"}`. Only the candidate who owns the interview can connect.
 
 Server → client (after each step: `feedback` in practice mode, then `status`, then the next `question`):
-- `{"type":"question","turn_id","text","citations":[{"path","start_line","end_line"}],"topic","difficulty","focus","followup"}`. `focus` is the rubric dimension (null in older interviews); `followup` is true for follow-ups and clarifications, which are about the same lines as the question before. No audio: the UI reads it aloud through `POST /voice/synthesize`.
+- `{"type":"question","turn_id","text","citations":[{"path","start_line","end_line"}],"topic","difficulty","focus","followup","remark","time_s"}`. `remark` is what the interviewer says first, or null. `time_s` is how long the question is meant to take. After a doubt, the same `text` comes again with a new `turn_id` and the answer to the doubt in `remark`. `focus` is the rubric dimension (null in older interviews); `followup` is true for follow-ups and clarifications, which are about the same lines as the question before. No audio: the UI reads it aloud through `POST /voice/synthesize`.
+- `{"type":"remark","text"}`: what the interviewer says while the next question is still being written. The question repeats it in its `remark`. Not sent when the question follows at once.
 - `{"type":"status","time_left_s","topics_covered","topics_total"}`
 - `{"type":"feedback","turn_id","covered_points","missing_points"}` (practice mode only)
-- `{"type":"ended","report_url"}`
+- `{"type":"ended","report_url","remark"}`. `remark` holds the closing words, or null if the interview had ended before.
 - `{"type":"error","code","message"}` with `code` one of `unauthorized`, `not_found`, `bad_message`, `ai_unavailable`
 
 Client → server:
-- `{"type":"answer","turn_id","text","spoken?","stt_confidence?"}`. `turn_id` is required; an answer to any question but the current one is ignored. `spoken` defaults to false, `stt_confidence` to null.
+- `{"type":"answer","turn_id","text","spoken?","stt_confidence?","out_of_time?"}`. `turn_id` is required; an answer to any question but the current one is ignored. `spoken` defaults to false, `stt_confidence` to null. `out_of_time` (default false) says that the time for the question is up: the interview moves on, and `text` may be empty.
 - `{"type":"end"}` (the server also ends the interview when time runs out)

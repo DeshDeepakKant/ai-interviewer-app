@@ -59,9 +59,11 @@ Code checks that every citation lies inside a provided chunk the candidate mostl
 
 ## 4. `followup_decide` (tier: strong, temperature 0)
 
-Input: question (as `<untrusted_document type="question">`), expected_points (as `<untrusted_document type="expected_points">`), the resume claim (if any, as `<untrusted_document type="claim">`), the questions already asked, the candidate's answer (as `<untrusted_document type="answer">`), followups_used on this topic, time left. A message that only gives up or asks for the next question never gets here: code recognises it and stores the same JSON with `depth` 1, no covered points and `next_action` `skip`. A message of more than 40 words is never a skip: it was an attempt.
+Input: question (as `<untrusted_document type="question">`), expected_points (as `<untrusted_document type="expected_points">`), the resume claim (if any, as `<untrusted_document type="claim">`), the cited lines of code (as `<untrusted_document type="code">`, at most 2,000 characters), the questions already asked, the candidate's answer (as `<untrusted_document type="answer">`), followups_used on this topic, time left. A message that only gives up or asks for the next question never gets here: code recognises it and stores the same JSON with `depth` 1, no covered points and `next_action` `skip`. A message of more than 40 words is never a skip: it was an attempt.
 
-The prompt first asks what the message is: a request about the question or no attempt at all (`clarify`), giving up (`skip`), or an answer. A message with a real attempt and "next question please" is an answer.
+The model is the interviewer in a spoken conversation. The prompt first asks what the message is: a doubt, a request or no attempt at all (`clarify`), giving up (`skip`), or an answer. A message with a real attempt and a doubt or "next question please" is an answer, and the doubt is answered as well.
+
+`reply` is what the interviewer says first: the answer to a doubt in at most 50 words (30 if they also gave an answer), or else one neutral sentence about something they said. It never gives away an expected point, a hint or a verdict. Models break these rules now and then, above all when somebody asks "is that correct?", so code checks the reply (`remarks.py`). It replaces a reply that contains 70% of the words of an open point, or half of them if those are three or more (not counting words from the question and from the candidate), and drops a reworded question that does. A reaction to an answer is also replaced if it contains a verdict, such as "that's correct", or is longer than 35 words, and a request for a verdict always gets the same fixed reply. A hint in entirely different words can still get through.
 
 ```json
 {
@@ -71,18 +73,29 @@ The prompt first asks what the message is: a request about the question or no at
   "covered_points": ["str"],
   "missing_points": ["str"],
   "next_action": "followup|harder|next_topic|clarify|skip",
-  "followup_question": "str or null (required for followup and clarify)",
-  "reason": "one sentence"
+  "followup_question": "str or null (required for followup)",
+  "reason": "one sentence",
+  "reply": "what the interviewer says next; empty for skip"
 }
 ```
 
-`depth` is an int from 1 to 4. The schema rejects `followup` and `clarify` without a `followup_question`. For `clarify` it is the same question in simpler words, without a hint.
+`depth` is an int from 1 to 4. The schema rejects `followup` without a `followup_question`, and `clarify` with neither that nor a `reply`. For `clarify` it is the same question in simpler words, without a hint, or null if the question can stay as it is. A missing `reply` is accepted: a fixed phrase takes its place.
 
-Code enforces: `followups_used ≥ 2` → `next_topic` regardless of the model's choice; `harder` at L4 or after 3 questions on the topic → `next_topic`; a third `clarify` on one question → `skip`; `skip` with covered points or a depth above 1 → `next_topic`. Every `skip` is stored like one that code recognised, whatever else the model wrote. The decision and the `action_taken` are stored in the answer turn's `followup_json`.
+Code enforces: `followups_used ≥ 2` → `next_topic` regardless of the model's choice; `harder` at L4 or after 3 questions on the topic → `next_topic`; a sixth `clarify` on one question → `skip`; when the time for the question is up, `followup` and `harder` → `next_topic` and `clarify` → `skip`; `skip` with covered points or a depth above 1 → `next_topic`. Every `skip` is stored like one that code recognised, whatever else the model wrote. The decision and the `action_taken` are stored in the answer turn's `followup_json`.
+
+### `doubt_reply` (tier: strong, temperature 0)
+
+Runs after a `clarify`, and writes what the interviewer says to the doubt. Input: the question, the paths of the cited files, the candidate's message, and the simpler question if there is one. It gets neither the expected points nor the code, so it cannot give them away, and it may explain any term in general. What their own code does, a hint, the answer or a verdict it leaves to the candidate and the report.
+
+```json
+{"reply": "1-3 spoken sentences, at most 50 words"}
+```
+
+Its reply takes the place of the one in the judgement, unless it contains 70% of the words of an expected point. If the call fails, the reply in the judgement is used, after the stricter check above.
 
 ## 5. `rubric_score` (tier: strong, temperature 0)
 
-Input: full transcript: each question with the dimension it was asked for (`turns.focus`, unknown in older interviews), its citations and expected_points as `<untrusted_document type="question">`, and each answer as `<untrusted_document type="answer" turn_id="...">`; the rubric is in the prompt. An exchange in which the candidate asked what the question meant (`action_taken` = `clarify`) is left out, because the same question follows in simpler words. A question that was skipped (`skip`) or never answered is followed by a plain line that says so, without the candidate's words, so nothing in it can be quoted.
+Input: full transcript: each question with the dimension it was asked for (`turns.focus`, unknown in older interviews), its citations and expected_points as `<untrusted_document type="question">`, and each answer as `<untrusted_document type="answer" turn_id="...">`; the rubric is in the prompt. What the interviewer said before a question (`turns.remark`) is not included. An exchange in which the candidate asked what the question meant (`action_taken` = `clarify`) is left out, because the same question follows in simpler words. A question that was skipped (`skip`) or never answered is followed by a plain line that says so, without the candidate's words, so nothing in it can be quoted.
 
 Every dimension with some evidence gets a score from 1 to 4, at most one per dimension; weak evidence lowers `confidence`. An answered question that was asked for a dimension always leads to a score for it, and an answer that fails is evidence for a 1. Every other dimension gets an entry in `not_assessed`. If there is no answer at all, or only skipped and clarified questions, no call is made and the report is `insufficient_evidence`.
 

@@ -54,6 +54,8 @@ class Turn(Base):
     idx: Mapped[int]
     role: Mapped[str] = mapped_column(String(16))
     text: Mapped[str] = mapped_column(Text)
+    # What the interviewer said before the question, such as the answer to a doubt
+    remark: Mapped[str | None] = mapped_column(Text)
     topic_id: Mapped[str] = mapped_column(String(32))
     topic: Mapped[str] = mapped_column(Text)
     difficulty: Mapped[str] = mapped_column(String(2))

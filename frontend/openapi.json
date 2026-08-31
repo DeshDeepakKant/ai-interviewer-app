@@ -878,6 +878,17 @@
             "title": "Question",
             "type": "string"
           },
+          "remark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark"
+          },
           "spoken": {
             "title": "Spoken",
             "type": "boolean"
@@ -910,6 +921,7 @@
           "topic",
           "difficulty",
           "focus",
+          "remark",
           "question",
           "citations",
           "answer_turn_id",
@@ -1786,6 +1798,17 @@
             "title": "Idx",
             "type": "integer"
           },
+          "remark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark"
+          },
           "role": {
             "enum": [
               "interviewer",
@@ -1830,6 +1853,7 @@
           "idx",
           "role",
           "text",
+          "remark",
           "topic",
           "difficulty",
           "focus",

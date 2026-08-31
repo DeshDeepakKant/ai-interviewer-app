@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -40,6 +40,7 @@ from app.api.schemas import (
     InterviewDetailOut,
     InterviewOut,
     QuestionMessage,
+    RemarkMessage,
     StatusMessage,
     TurnOut,
 )
@@ -312,9 +313,8 @@ class _Connection:
             message = await self._receive()
             if message is not None:
                 step = await self._advance(message) or step
-        await _send(
-            self._websocket, EndedMessage(report_url=f"/api/v1/interviews/{self._id}/report")
-        )
+        report_url = f"/api/v1/interviews/{self._id}/report"
+        await _send(self._websocket, EndedMessage(report_url=report_url, remark=step.remark))
         await self._websocket.close()
 
     async def _receive(self) -> AnswerMessage | EndMessage | None:
@@ -348,11 +348,13 @@ class _Connection:
                         message.text,
                         spoken=message.spoken,
                         stt_confidence=message.stt_confidence,
+                        out_of_time=message.out_of_time,
+                        on_remark=self._say,
                     )
                 elif message is not None:
                     step = await self._engine.end(self._id)
                 else:
-                    step = await self._engine.resume(self._id)
+                    step = await self._engine.resume(self._id, self._say)
         except (LLMError, TimeoutError) as exc:
             logger.exception("interview %s: the AI failed", self._id)
             if isinstance(exc, LLMBudgetError | LLMQuotaError):
@@ -368,6 +370,15 @@ class _Connection:
             await queue.score_interview(self._id)
         await self._report(step, is_answer=isinstance(message, AnswerMessage))
         return step
+
+    async def _say(self, remark: str) -> None:
+        """Pass on what the interviewer says while the next question is still being written.
+
+        If the candidate has gone, the step still runs to its end, so that the question is ready
+        when they come back.
+        """
+        with suppress(WebSocketDisconnect, RuntimeError):
+            await _send(self._websocket, RemarkMessage(text=remark))
 
     async def _report(self, step: Step, *, is_answer: bool) -> None:
         interview = await self._load()

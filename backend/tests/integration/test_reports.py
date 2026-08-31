@@ -55,8 +55,8 @@ def finish_interview(
         token = headers["Authorization"].removeprefix("Bearer ")
         with client.websocket_connect(f"{INTERVIEWS}/{interview_id}/ws") as ws:
             ws.send_json({"type": "auth", "token": token})
-            ws.receive_json()
-            question = ws.receive_json()
+            while (question := ws.receive_json())["type"] != "question":
+                pass
             answer = {"type": "answer", "turn_id": question["turn_id"], "text": said}
             ws.send_json(answer | (voice or {}))
             while ws.receive_json()["type"] != "question":
