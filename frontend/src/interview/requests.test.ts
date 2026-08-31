@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { requestIn } from './requests'
+import { isAboutRepeating, requestIn } from './requests'
 
 it.each([
   'what do you mean by state',
@@ -53,3 +53,14 @@ it.each([
   'could be a problem when two workers take the same job',
   'can you imagine two users sending the same request at the same time, then the second one waits for the lock and reads the stored result?',
 ])('takes "%s" for a part of the answer', (said) => expect(requestIn(said)).toBeNull())
+
+it.each([
+  ['can you please repeat the question hello can you see me', true],
+  ['sorry could you say that again', true],
+  ["I didn't hear you", true],
+  ['Sure, I’ll repeat the question for you.', true],
+  ['what do you mean by state', false],
+  ['Yes, I can hear you.', false],
+])('knows whether "%s" is about hearing it again', (said, expected) =>
+  expect(isAboutRepeating(said)).toBe(expected),
+)

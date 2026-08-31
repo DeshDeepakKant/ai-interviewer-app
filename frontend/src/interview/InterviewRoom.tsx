@@ -16,7 +16,7 @@ import { QuestionPanel } from './QuestionPanel'
 import { RoomBar } from './RoomBar'
 import { withNumbers, type Exchange, type InterviewState } from './state'
 import { Feedback, Transcript } from './Transcript'
-import { requestIn } from './requests'
+import { isAboutRepeating } from './requests'
 import { useInterview, type Submission } from './useInterview'
 import { useVoice, type Voice } from './useVoice'
 
@@ -179,7 +179,8 @@ function useSpokenWords(
       words.push(current.remark)
     }
     // After a doubt about it, nobody wants to hear the same question again, unless they said so
-    const heard = current.live && current.repeated && requestIn(before) !== 'repeat'
+    const again = isAboutRepeating(before) || isAboutRepeating(current.remark ?? '')
+    const heard = current.live && current.repeated && !again
     if (!heard || words.length === 0) words.push(current.question)
     saidAhead.current = null
     say(...words)

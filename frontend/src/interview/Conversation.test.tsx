@@ -112,6 +112,20 @@ describe('the voice of the interviewer', () => {
     expect(question()).not.toHaveTextContent('Follow-up') // still the same one
   })
 
+  it('asks again when they wanted to hear it once more, among other things', async () => {
+    const { user, calls, playback } = await join()
+    FakeSocket.latest.receive(aQuestion())
+    await stopButton()
+    await finish(playback)
+    await user.type(answerBox(), 'please repeat it, can you see me')
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+    FakeSocket.latest.receive(aQuestion({ turn_id: 'turn-3', followup: true, remark: 'Of course.' }))
+    await stopButton()
+    await finish(playback)
+    expect(said(calls)).toEqual([QUESTION, 'Of course.']) // the question is still there from before
+    expect(playback.played).toHaveLength(3)
+  })
+
   it('does not listen to itself', async () => {
     const { calls, playback } = await join()
     FakeSocket.latest.receive(aQuestion())
