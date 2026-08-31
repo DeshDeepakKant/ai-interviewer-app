@@ -24,6 +24,7 @@ These files are the spec for building the AI Interviewer on a local Linux machin
 
 ## Keys you need in `.env` (never commit it)
 
-- `GEMINI_API_KEY` from Google AI Studio.
-- `VOICE_PROVIDER_API_KEY` (and any extra IDs) for your "Gyani AI" voice account. See the note in ARCHITECTURE.md section 7: confirm the provider's exact API first.
+- `DEEPSEEK_API_KEY` from the DeepSeek platform, for the model calls (`LLM_PROVIDER=deepseek`).
+- `GEMINI_API_KEY` from Google AI Studio, for the embeddings (or for everything with `LLM_PROVIDER=gemini`).
+- `VOICE_PROVIDER_API_KEY` for your "Gyani AI" voice account: one key, or several separated by commas. See `VOICE_PROVIDER.md`.
 - `JWT_SECRET` (any long random string: `openssl rand -hex 32`).

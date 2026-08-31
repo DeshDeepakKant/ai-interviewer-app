@@ -7,7 +7,7 @@ reviewer reads. **It recommends; it never rejects anyone.** Only a reviewer reco
 
 ## How it works
 
-1. **Resume.** The candidate uploads a PDF. Gemini extracts projects, claims and repo links. The
+1. **Resume.** The candidate uploads a PDF. A model extracts projects, claims and repo links. The
    text is encrypted at rest and deleted after 90 days.
 2. **Repo analysis** (worker). A shallow clone is read, never built or run. Secrets are redacted
    first. tree-sitter parses Python and JS/TS into a code graph; `git blame` says who wrote which
@@ -30,8 +30,8 @@ validated against a schema. More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 ## Results
 
 These come from `make eval` with a live model, scripted candidates and human raters
-([evals/README.md](evals/README.md)). **They have not been measured yet:** the numbers need a
-Gemini key, the 10–12 real repos and 2–3 raters. Until then this table shows what will be reported.
+([evals/README.md](evals/README.md)). **They have not been measured yet:** the numbers need the
+10–12 real repos and 2–3 raters. Until then this table shows what will be reported.
 
 | Metric | Value | n | Target |
 |---|---|---|---|
@@ -74,24 +74,45 @@ make migrate
 ```
 
 Open http://localhost:5173. Without a `.env` it runs in demo mode: canned AI replies, clearly
-labelled, so every screen works offline. For real interviews copy `.env.example` to `.env` and
-set `LLM_PROVIDER=gemini`, `GEMINI_API_KEY` and the model names (check the current list at
-https://ai.google.dev/gemini-api/docs/models). Make a reviewer with
+labelled, so every screen works offline. For real interviews copy `.env.example` to `.env` and set
+`LLM_PROVIDER=deepseek`, `DEEPSEEK_API_KEY` and `GEMINI_API_KEY` (or `LLM_PROVIDER=gemini` with
+Gemini's model names and only its key). Make a reviewer with
 `docker compose exec api python -m app.cli set-role you@example.com reviewer`.
 
 | Command | What it does |
 |---|---|
 | `make test` / `make test-web` | Backend tests (Postgres and Redis from `make up`) / frontend tests |
 | `make lint` | ruff, mypy, eslint and tsc |
-| `make test-live` | The few tests that call the real Gemini and speech APIs (costs a little) |
+| `make test-live` | The few tests that call the real model and speech APIs (costs a little) |
 | `make eval-smoke` / `make eval` | Evals offline / live, see [evals/README.md](evals/README.md) |
 | `make api-types` | Regenerate the frontend's API types after a backend change |
 
 Deploying: one image serves the API and the web client, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
+### What leaves your server
+
+| Goes to | What | When |
+|---|---|---|
+| DeepSeek, or Google with `LLM_PROVIDER=gemini` | Resume text, code from the repo without its secrets, the questions and answers | Reading a resume, analysing a repo, interviewing, scoring |
+| Google (Gemini embeddings) | Code from the repo without its secrets, resume claims | Analysing a repo, matching claims |
+| Gnani.ai, only with `VOICE_PROVIDER=gyani` | Recorded answers and the text of the questions | When a candidate records an answer or has a question read aloud |
+
+The sign-up form names these services, and DeepSeek's
+[terms](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) make
+you responsible for the candidates' consent; it processes data in China. On its unpaid tier Google
+uses what it receives to improve its products, people may read it, and an app may not serve users
+in the EEA, Switzerland or the UK ([terms](https://aistudio.google.com/docs/terms)). So turn on
+billing for the Gemini key before a real candidate uses this.
+
+### What it may cost
+
+Anyone who can open the site can register, so model spending has a ceiling: once the calls of the
+last 24 hours have cost `LLM_DAILY_BUDGET_USD` (5 by default), further ones are refused with a
+clear message until there is room again.
+
 ## Stack
 
 Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 (async), Alembic, Postgres 16 with pgvector,
-Redis with Arq, LangGraph, tree-sitter, Google Gemini through `google-genai` behind our own
-provider interface, Gnani.ai (Vachana) speech behind another. React, TypeScript, Vite, TanStack
-Query, Tailwind. Specs: [docs/](docs/).
+Redis with Arq, LangGraph, tree-sitter. DeepSeek, or Google Gemini through `google-genai`, behind
+our own provider interface, with Gemini embeddings; Gnani.ai (Vachana) speech behind another.
+React, TypeScript, Vite, TanStack Query, Tailwind. Specs: [docs/](docs/).

@@ -103,7 +103,7 @@ async def _run_once(settings: Settings) -> None:
     # Without a timeout it would wait for ever on a connection that broke without a word
     timeouts = {"socket_timeout": REDIS_TIMEOUT_S, "socket_connect_timeout": REDIS_TIMEOUT_S}
     redis = ArqRedis(ConnectionPool.from_url(settings.redis_url, **timeouts))
-    # One job at a time: two big analyses and the API together need more than 512 MB
+    # One job at a time: two big analyses next to the API could use up its 512 MB
     options: dict[str, Any] = worker_options(settings) | {"max_jobs": 1}
     worker = Worker(**options, redis_pool=redis, handle_signals=False)
     try:

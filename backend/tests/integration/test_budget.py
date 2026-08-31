@@ -15,7 +15,7 @@ from app.core.config import ModelPrice, Settings
 from app.db.models import LLMCall
 from app.db.session import create_session_factory
 from app.llm.budget import BudgetedEmbeddings, DailyBudget
-from app.llm.gemini import GeminiEmbeddingProvider, create_embedding_client
+from app.llm.gemini import GeminiEmbeddingProvider, create_client
 from app.llm.prompting import load_prompt, untrusted
 from app.llm.provider import LLMBudgetError, LLMProvider
 from app.llm.recorder import DbCallRecorder
@@ -114,7 +114,7 @@ async def test_embeddings_count_and_stop_between_requests(
     runtime = runtime_with(llm_daily_budget_usd=Decimal("0.30"))
     transport = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
     gemini = GeminiEmbeddingProvider(
-        create_embedding_client("test-key", types.HttpOptions(httpx_async_client=transport)),
+        create_client("test-key", types.HttpOptions(httpx_async_client=transport)),
         "gemini-embedding-2",
         1,
         {"gemini-embedding-2": ModelPrice(input=Decimal("0.20"), output=Decimal(0))},

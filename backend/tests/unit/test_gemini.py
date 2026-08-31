@@ -19,7 +19,6 @@ from app.llm.gemini import (
     GeminiEmbeddingProvider,
     GeminiProvider,
     create_client,
-    create_embedding_client,
 )
 from app.llm.prompting import load_prompt
 from app.llm.provider import (
@@ -49,16 +48,14 @@ class Recorder:
 class FakeApi:
     """Serves canned responses in order and keeps the requests."""
 
-    def __init__(
-        self, *responses: httpx2.Response | Exception, create: Callable[..., Any] = create_client
-    ) -> None:
+    def __init__(self, *responses: httpx2.Response | Exception) -> None:
         self._responses = list(responses)
         self.requests: list[dict[str, Any]] = []
         options = types.HttpOptions(
             httpx_async_client=httpx2.AsyncClient(transport=httpx2.MockTransport(self._handle)),
             retry_options=types.HttpRetryOptions(attempts=3, initial_delay=0.001, jitter=0.001),
         )
-        self.client = create("test-key", options)
+        self.client = create_client("test-key", options)
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append({"url": str(request.url), **json.loads(request.content)})
@@ -85,10 +82,14 @@ def failure(code: int) -> httpx2.Response:
 
 
 async def generate(
-    api: FakeApi, recorder: Recorder, context: CallContext | None = None, level: str | None = None
+    api: FakeApi,
+    recorder: Recorder,
+    context: CallContext | None = None,
+    level: str | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> LLMResult[ResumeParse]:
     models = {"fast": "fast-model", "strong": "strong-model"}
-    provider = GeminiProvider(api.client, models, PRICES, recorder, level)
+    provider = GeminiProvider(api.client, models, PRICES, recorder, level, sleep)
     prompt = load_prompt("resume_parse")
     return await provider.generate_json(
         prompt_id=prompt.id,
@@ -145,8 +146,8 @@ async def test_blocked_reply_without_text_counts_as_invalid() -> None:
         await generate(api, Recorder())
 
 
-async def test_rate_limits_and_server_errors_are_retried() -> None:
-    api, recorder = FakeApi(failure(429), failure(503), reply(VALID)), Recorder()
+async def test_server_errors_are_retried() -> None:
+    api, recorder = FakeApi(failure(500), failure(503), reply(VALID)), Recorder()
     await generate(api, recorder)
     assert len(api.requests) == 3
     assert [call.ok for call in recorder.calls] == [True]
@@ -229,7 +230,7 @@ def embedder(
     *responses: httpx2.Response, recorder: Recorder | None = None
 ) -> tuple[GeminiEmbeddingProvider, FakeApi, list[float]]:
     """A provider for vectors of 4 values, what it sends, and how long it waits."""
-    api = FakeApi(*responses, create=create_embedding_client)
+    api = FakeApi(*responses)
     waits: list[float] = []
 
     async def sleep(seconds: float) -> None:
@@ -322,6 +323,42 @@ async def test_other_embedding_failures_are_not_waited_out() -> None:
     with pytest.raises(LLMError, match="400 X"):
         await provider.embed(["text"], "document")
     assert (len(api.requests), waits) == (2, [])  # the SDK itself retries a 503
+
+
+async def test_a_model_waits_for_its_quota_too() -> None:
+    """The free tier takes a few requests a minute, and one analysis makes about thirty."""
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    api, recorder = FakeApi(quota_error(delay="20s"), reply(VALID)), Recorder()
+    await generate(api, recorder, sleep=sleep)
+    assert waits == [22]
+    assert [call.ok for call in recorder.calls] == [True]
+
+
+@pytest.mark.parametrize(
+    ("context", "waits"),
+    [(CallContext(repo_id=uuid4()), 5), (CallContext(interview_id=uuid4()), 2)],
+)
+async def test_a_model_gives_up_sooner_in_an_interview(context: CallContext, waits: int) -> None:
+    waited: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+
+    api = FakeApi(*[quota_error() for _ in range(waits + 1)])
+    with pytest.raises(LLMError, match="429 RESOURCE_EXHAUSTED"):
+        await generate(api, Recorder(), context, sleep=sleep)
+    assert len(waited) == waits
+
+
+async def test_a_models_used_up_day_is_recorded_and_says_what_to_do() -> None:
+    api, recorder = FakeApi(quota_error(PER_DAY)), Recorder()
+    with pytest.raises(LLMQuotaError, match="enable billing"):
+        await generate(api, recorder)
+    assert [call.error for call in recorder.calls] == ["daily quota used up"]
 
 
 def test_gemini_without_a_key_is_refused(make_settings: Callable[..., Settings]) -> None:
