@@ -5,6 +5,10 @@ linked GitHub repos (read-only, never running their code), asks questions ground
 lines the candidate wrote, adapts to the answers, and writes a rubric-scored report that a human
 reviewer reads. **It recommends; it never rejects anyone.** Only a reviewer records a decision.
 
+**Try it:** https://ai-interviewer-dpfz.onrender.com, in demo mode with canned AI answers. It sleeps
+when nobody uses it, so the first visit can take a minute or two. How it is hosted:
+[docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## How it works
 
 1. **Resume.** The candidate uploads a PDF. A model extracts projects, claims and repo links. The
