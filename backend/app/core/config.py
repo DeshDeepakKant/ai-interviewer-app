@@ -105,6 +105,11 @@ class Settings(BaseSettings):
     llm_backups: dict[Literal["gemini", "deepseek", "groq", "openrouter"], BackupModels] = Field(
         default_factory=dict
     )
+    # With a backup, a question or follow-up that takes longer than this is asked of the next one
+    # instead, and so are those of the next minutes: somebody is waiting for them. Analysis is
+    # not held to it.
+    llm_interactive_timeout_s: float = Field(default=8, gt=0)
+    llm_scoring_timeout_s: float = Field(default=45, gt=0)  # the candidate waits for the report
     llm_thinking_level: Literal["minimal", "low", "medium", "high", "xhigh"] | None = None
     llm_prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)
     # Model calls stop once those of the last 24 hours have cost this much, whoever made them

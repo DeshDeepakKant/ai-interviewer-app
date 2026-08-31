@@ -70,7 +70,9 @@ def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
     ]
     return FallbackProvider(
         [_build_one(settings, recorder, backed=bool(backups))]
-        + [_build_one(each, recorder) for each in backups]
+        + [_build_one(each, recorder) for each in backups],
+        interactive_timeout_s=settings.llm_interactive_timeout_s,
+        scoring_timeout_s=settings.llm_scoring_timeout_s,
     )
 
 
