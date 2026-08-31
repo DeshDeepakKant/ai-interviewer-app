@@ -99,7 +99,7 @@ Deploying: one image serves the API and the web client, see [docs/DEPLOY.md](doc
 |---|---|---|
 | The service in `LLM_PROVIDER`: DeepSeek, Groq, OpenRouter or Google | Resume text, code from the repo without its secrets, the questions and answers | Reading a resume, analysing a repo, interviewing, scoring |
 | Google (Gemini embeddings) | Code from the repo without its secrets, resume claims | Analysing a repo, matching claims |
-| Gnani.ai, only with `VOICE_PROVIDER=gyani` | Recorded answers and the text of the questions | When a candidate records an answer or has a question read aloud |
+| Gnani.ai, only with `VOICE_PROVIDER=gyani` | Recorded answers and the text of the questions | When a candidate speaks an answer or has a question read aloud |
 
 The sign-up form names these services, and DeepSeek's
 [terms](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) make

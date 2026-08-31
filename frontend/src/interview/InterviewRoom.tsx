@@ -10,7 +10,9 @@ import { ErrorText, Notice, Working } from '../components/Feedback'
 import { Steps } from '../components/Steps'
 import { MODE_LABELS } from '../lib/format'
 import { AnswerInput } from './AnswerInput'
+import { CameraPanel } from './camera/CameraPanel'
 import { Countdown, useSecondsLeft } from './Countdown'
+import { leaveFullscreen, useFullscreen } from './fullscreen'
 import { ReadAloud } from './ReadAloud'
 import { RetryScoring } from './RetryScoring'
 import type { Exchange, InterviewState } from './state'
@@ -34,6 +36,14 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
   const lastAnswered = answered.at(-1)
 
   const blocked = whyBlocked(state, current)
+  const [reading, setReading] = useState(false)
+  const screen = useFullscreen()
+  const over = ended || state.connection === 'refused'
+  // The interview is over, or left: give the screen back
+  useEffect(() => {
+    if (over) leaveFullscreen()
+  }, [over])
+  useEffect(() => leaveFullscreen, [])
   return (
     <div className="mx-auto max-w-4xl">
       <title>{`${MODE_LABELS[interview.mode]} · AI Interviewer`}</title>
@@ -69,6 +79,12 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
         <div className="space-y-4">
           <ConnectionNotice state={state} onRetry={retryNow} />
           <ErrorText error={state.error} />
+          {screen.supported && !screen.full && (
+            <Notice tone="caution" className="flex flex-wrap items-center justify-between gap-3">
+              <p>The interview is meant to fill your screen.</p>
+              <Button onClick={screen.enter}>Go full screen</Button>
+            </Notice>
+          )}
           {timeUp && (
             <Notice tone="caution">
               Time is up. Send what you have, or end the interview below.
@@ -106,7 +122,7 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
                   values={current.citations}
                   repo={repo}
                 />
-                {voice && <ReadAloud text={current.question} />}
+                {voice && <ReadAloud text={current.question} onPlayingChange={setReading} />}
               </div>
             ) : (
               <SlowReply
@@ -128,6 +144,7 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
               blocked={blocked}
               turnId={current?.turnId ?? null}
               voice={voice}
+              muted={reading}
             />
           </div>
 
@@ -149,6 +166,14 @@ export function InterviewRoom({ interview: initial }: { interview: InterviewDeta
             onConfirm={end}
           />
         </div>
+      )}
+
+      {!over && (
+        <>
+          {/* Room to scroll the last controls clear of the camera */}
+          <div aria-hidden="true" className="h-48" />
+          <CameraPanel />
+        </>
       )}
 
       {answered.length > 0 && (
