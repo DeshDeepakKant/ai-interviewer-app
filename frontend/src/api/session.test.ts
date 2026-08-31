@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { callsTo, failure, mockApi } from '../test/mockApi'
+import { callsTo, failure, mockApi, noContent } from '../test/mockApi'
 import { aUser } from '../test/fixtures'
 import { REFRESH_KEY } from './session'
 
 const ME = 'GET /auth/me'
 const REFRESH = 'POST /auth/refresh'
+const LOGOUT = 'POST /auth/logout'
 
 /** A fresh copy of the modules: what one browser tab has in memory. */
 async function openTab() {
@@ -32,6 +33,7 @@ function rotatingServer() {
     },
     [ME]: ({ token }: { token: string | null }) =>
       token && accepted.has(token) ? aUser() : failure(401, 'Not authenticated'),
+    [LOGOUT]: () => noContent(),
   })
   return { calls, revokeAccess: () => accepted.clear() }
 }
@@ -133,14 +135,32 @@ describe('refreshing the session', () => {
     expect(tab.getSessionState()).toBe('active')
   })
 
-  it('stays signed out when the user signs out during a refresh', async () => {
-    rotatingServer()
+  it('revokes the refresh token on signing out', async () => {
+    const calls = mockApi({ [LOGOUT]: noContent() })
+    const tab = await openTab()
+    tab.signOut()
+
+    expect(tab.getSessionState()).toBe('signed-out')
+    expect(callsTo(calls, LOGOUT).map(({ body }) => body)).toEqual([{ refresh_token: 'refresh-1' }])
+  })
+
+  it('signs out here even when the server cannot be reached', async () => {
+    const tab = await openTab()
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    tab.signOut()
+    expect(localStorage.getItem(REFRESH_KEY)).toBeNull()
+  })
+
+  it('stays signed out, and revokes the new token, when signing out during a refresh', async () => {
+    const { calls } = rotatingServer()
     const tab = await openTab()
     const request = tab.me()
-    tab.endSession()
+    tab.signOut()
 
     await expect(request).rejects.toMatchObject({ status: 401 })
     expect(localStorage.getItem(REFRESH_KEY)).toBeNull()
+    // The first token was used up by the refresh: sending it again would look like theft
+    expect(callsTo(calls, LOGOUT).map(({ body }) => body)).toEqual([{ refresh_token: 'refresh-2' }])
   })
 
   it('forgets the access token when another tab signs out', async () => {

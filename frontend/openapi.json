@@ -102,6 +102,13 @@
       },
       "ConfigOut": {
         "properties": {
+          "data_sent_to": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Data Sent To",
+            "type": "array"
+          },
           "demo_mode": {
             "title": "Demo Mode",
             "type": "boolean"
@@ -113,7 +120,8 @@
         },
         "required": [
           "demo_mode",
-          "voice_enabled"
+          "voice_enabled",
+          "data_sent_to"
         ],
         "title": "ConfigOut",
         "type": "object"
@@ -625,6 +633,8 @@
             "anyOf": [
               {
                 "items": {
+                  "maxLength": 60,
+                  "minLength": 1,
                   "type": "string"
                 },
                 "maxItems": 30,
@@ -643,6 +653,7 @@
       "RefreshIn": {
         "properties": {
           "refresh_token": {
+            "maxLength": 1000,
             "title": "Refresh Token",
             "type": "string"
           }
@@ -802,6 +813,21 @@
       "ReportOut": {
         "description": "Reviewer-only fields are null for the candidate, except their own practice results.\n\n`scores` leaves out any dimension the interview did not cover.",
         "properties": {
+          "can_review": {
+            "title": "Can Review",
+            "type": "boolean"
+          },
+          "candidate_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Email"
+          },
           "decided_by": {
             "anyOf": [
               {
@@ -926,12 +952,14 @@
           "id",
           "interview_id",
           "mode",
+          "candidate_email",
           "summary",
           "scores",
           "recommendation",
           "signals",
           "decision",
           "decided_by",
+          "can_review",
           "stt_used",
           "models",
           "prompt_versions"
@@ -1498,6 +1526,40 @@
         ]
       }
     },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout_api_v1_auth_logout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Logout",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/me": {
       "get": {
         "operationId": "me_api_v1_auth_me_get",
@@ -1674,6 +1736,7 @@
     },
     "/api/v1/interviews": {
       "get": {
+        "description": "The latest 100. Building a list of thousands would hold up everybody's requests.",
         "operationId": "list_interviews_api_v1_interviews_get",
         "responses": {
           "200": {
@@ -1887,6 +1950,55 @@
         "summary": "Get Report",
         "tags": [
           "reports"
+        ]
+      }
+    },
+    "/api/v1/interviews/{interview_id}/score": {
+      "post": {
+        "description": "Repeat a scoring that failed. If it is under way or done already, nothing changes.",
+        "operationId": "score_again_api_v1_interviews__interview_id__score_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Interview Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Score Again",
+        "tags": [
+          "interviews"
         ]
       }
     },
@@ -2487,7 +2599,39 @@
     },
     "/api/v1/reviewer/interviews": {
       "get": {
+        "description": "Newest first. For the next page, pass the last id of this one as `before`.",
         "operationId": "list_reviewer_interviews_api_v1_reviewer_interviews_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2502,6 +2646,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [

@@ -55,6 +55,27 @@ export function endSession(reason: 'expired' | 'signed-out' = 'signed-out'): voi
   notify()
 }
 
+/** Ends the session here and makes its refresh token useless to anyone who has a copy. */
+export function signOut(): void {
+  const token = localStorage.getItem(REFRESH_KEY)
+  endSession()
+  // A refresh that is running has used this token up already, and revokes the one it gets
+  if (token && !refreshing) revoke(token)
+}
+
+function revoke(token: string): void {
+  // Nobody waits for this: the session is over in this browser either way
+  postToken('logout', token, { keepalive: true }).catch(() => undefined)
+}
+
+const postToken = (action: 'refresh' | 'logout', token: string, init?: RequestInit) =>
+  fetch(`/api/v1/auth/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh_token: token }),
+    ...init,
+  })
+
 /** Records who this is, so other tabs notice when someone else signs in. */
 export function rememberUser(id: string): void {
   if (localStorage.getItem(USER_KEY) !== id) localStorage.setItem(USER_KEY, id)
@@ -99,11 +120,7 @@ async function rotate(): Promise<string> {
   }
   let response: Response
   try {
-    response = await fetch('/api/v1/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: token }),
-    })
+    response = await postToken('refresh', token)
   } catch {
     throw networkError()
   }
@@ -115,7 +132,10 @@ async function rotate(): Promise<string> {
     throw error
   }
   const tokens = (await response.json()) as Tokens
-  if (superseded) throw new ApiError(401, 'Your session has ended. Sign in again.')
+  if (superseded) {
+    revoke(tokens.refresh_token)
+    throw new ApiError(401, 'Your session has ended. Sign in again.')
+  }
   accessToken = tokens.access_token
   localStorage.setItem(REFRESH_KEY, tokens.refresh_token)
   return tokens.access_token
