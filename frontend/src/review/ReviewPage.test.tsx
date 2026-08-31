@@ -1,8 +1,9 @@
 import { screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { REVIEW_PAGE } from '../api/queries'
 import type { ReviewerInterview } from '../api/types'
 import { aReviewerInterview, aUser } from '../test/fixtures'
-import { failure, mockApi } from '../test/mockApi'
+import { callsTo, failure, mockApi, type ApiCall } from '../test/mockApi'
 import { renderApp } from '../test/renderApp'
 
 function open(interviews: ReviewerInterview[] | Response, path = '/review') {
@@ -57,6 +58,28 @@ describe('review list', () => {
     const { user } = open(LIST, '/review?decision=reject')
     await user.click(await screen.findByRole('button', { name: 'Clear filters' }))
     expect(candidates()).toHaveLength(3)
+  })
+
+  it('loads older interviews on request', async () => {
+    const latest = Array.from({ length: REVIEW_PAGE }, (_, n) =>
+      aReviewerInterview({ id: `new-${n}`, candidate_email: `new${n}@example.com` }),
+    )
+    const older = [aReviewerInterview({ id: 'old', candidate_email: 'old@example.com' })]
+    const calls = mockApi({
+      'GET /auth/me': aUser({ role: 'reviewer' }),
+      'GET /reviewer/interviews': ({ query }: ApiCall) => (query.has('before') ? older : latest),
+    })
+    const { user } = renderApp('/review?q=old')
+    expect(await screen.findByText('0 of the latest 100 interviews')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show older interviews' }))
+    expect(await screen.findByRole('link', { name: 'old@example.com' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show older interviews' })).not.toBeInTheDocument()
+    expect(callsTo(calls, 'GET /reviewer/interviews')[1]?.query.get('before')).toBe('new-99')
+  })
+
+  it('offers to score a failed interview again', async () => {
+    open([aReviewerInterview({ status: 'failed', recommendation: null })])
+    expect(await screen.findByRole('button', { name: /^Score it again/ })).toBeInTheDocument()
   })
 
   it('explains an empty list and a failed one', async () => {

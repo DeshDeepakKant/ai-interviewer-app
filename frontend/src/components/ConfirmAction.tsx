@@ -67,16 +67,16 @@ export function ConfirmAction({
       role="alertdialog"
       aria-labelledby={`${id}-question`}
       aria-describedby={detail ? `${id}-detail` : undefined}
-      className={`max-w-prose border-l-4 bg-raised px-4 py-3 ${danger ? 'border-danger' : 'border-edge'}`}
+      className="w-full max-w-prose rounded-inset bg-soft p-4"
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !busy) close()
       }}
     >
-      <p id={`${id}-question`} className="font-medium">
+      <p id={`${id}-question`} className="font-[550]">
         {question}
       </p>
       {detail && (
-        <div id={`${id}-detail`} className="mt-1 text-sm">
+        <div id={`${id}-detail`} className="mt-1 text-sm text-muted">
           {detail}
         </div>
       )}

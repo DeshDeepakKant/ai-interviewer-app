@@ -1,10 +1,11 @@
-import { queryOptions, QueryClient } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions, QueryClient } from '@tanstack/react-query'
 import { api, publicApi } from './client'
 import { ApiError } from './errors'
 import type { InterviewStatus } from './types'
 
 const POLL_MS = 2000
 const SLOW_POLL_MS = 5000
+export const REVIEW_PAGE = 100
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -80,9 +81,16 @@ export const reportQuery = (interviewId: string) =>
       }),
   })
 
-export const reviewQuery = queryOptions({
+/** Newest first, a page at a time. */
+export const reviewQuery = infiniteQueryOptions({
   queryKey: ['review'],
-  queryFn: ({ signal }) => api('get', '/api/v1/reviewer/interviews', { signal }),
+  queryFn: ({ signal, pageParam }) =>
+    api('get', '/api/v1/reviewer/interviews', {
+      query: { before: pageParam, limit: REVIEW_PAGE },
+      signal,
+    }),
+  initialPageParam: null as string | null,
+  getNextPageParam: (page) => (page.length < REVIEW_PAGE ? null : page.at(-1)?.id),
   refetchInterval: ({ state }) =>
-    state.data?.some(({ status }) => status === 'scoring') ? SLOW_POLL_MS : false,
+    state.data?.pages.flat().some(({ status }) => status === 'scoring') ? SLOW_POLL_MS : false,
 })

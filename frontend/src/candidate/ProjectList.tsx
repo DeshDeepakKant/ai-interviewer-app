@@ -22,23 +22,22 @@ export function ProjectList() {
         <LoadError error={projects.error} onRetry={() => void projects.refetch()} />
       )}
       {projects.data?.length === 0 && (
-        <p className="text-muted">
-          No projects yet. Upload a resume above, or add a repository here.
-        </p>
+        <p className="text-muted">No projects yet. Upload a resume, or add a repository here.</p>
       )}
       {projects.data && projects.data.length > 0 && (
-        <ul className="mb-8 divide-y divide-rule">
+        <ul className="mb-8 divide-y divide-rule border-b border-rule">
           {projects.data.map((project) => (
             <ProjectEntry key={project.id} project={project} />
           ))}
         </ul>
       )}
-      <AddProject />
+      <AddProject emphasis={projects.data?.length === 0} />
     </div>
   )
 }
 
-function AddProject() {
+/** `emphasis` when this is the next thing to do. */
+function AddProject({ emphasis }: { emphasis: boolean }) {
   const queryClient = useQueryClient()
   const [url, setUrl] = useState('')
   const add = useMutation({
@@ -56,7 +55,7 @@ function AddProject() {
     if (!add.isPending) add.mutate(url.trim())
   }
   return (
-    <form onSubmit={onSubmit} className="mt-4 max-w-prose">
+    <form onSubmit={onSubmit} className="mt-4">
       <div className="flex flex-wrap items-end gap-3">
         <Field
           className="min-w-0 grow basis-64"
@@ -69,7 +68,7 @@ function AddProject() {
           value={url}
           onChange={(event) => setUrl(event.target.value)}
         />
-        <Button type="submit" busy={add.isPending}>
+        <Button type="submit" variant={emphasis ? 'primary' : 'secondary'} busy={add.isPending}>
           Add project
         </Button>
       </div>

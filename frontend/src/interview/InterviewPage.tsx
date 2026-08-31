@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
+import { ApiError } from '../api/errors'
 import { interviewQuery } from '../api/queries'
 import type { InterviewDetail } from '../api/types'
-import { Button } from '../components/Button'
-import { LoadError, Loading } from '../components/Feedback'
+import { Button, buttonClass } from '../components/Button'
+import { ErrorText, LoadError, Loading } from '../components/Feedback'
 import { PageHeader } from '../components/Section'
 import { InterviewRoom } from './InterviewRoom'
 
@@ -13,9 +14,19 @@ export function InterviewPage() {
   const interview = useQuery(interviewQuery(interviewId))
   if (interview.isPending) return <Loading>Loading the interview</Loading>
   if (!interview.data) {
+    const missing = interview.error instanceof ApiError && interview.error.status === 404
     return (
       <PageHeader title="This interview could not be opened">
-        <LoadError error={interview.error} onRetry={() => void interview.refetch()} />
+        {missing ? (
+          <>
+            <ErrorText error={interview.error} />
+            <Link to="/projects" className={`mt-4 ${buttonClass()}`}>
+              Back to my projects
+            </Link>
+          </>
+        ) : (
+          <LoadError error={interview.error} onRetry={() => void interview.refetch()} />
+        )}
       </PageHeader>
     )
   }
@@ -37,9 +48,8 @@ function Ready({ interview, onBegin }: { interview: InterviewDetail; onBegin: ()
       <PageHeader
         title={`${practice ? 'Practice on' : 'Interview about'} ${interview.project_names.join(', ')}`}
       />
-      <div className="max-w-prose border-t border-rule pt-8">
-        <ul className="list-disc space-y-3 pl-5 text-lg marker:text-muted">
-          <li>You have {minutes} minutes. The clock starts when you press Begin.</li>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_25rem]">
+        <ul className="sheet space-y-4 p-(--pad) text-lg">
           <li>
             Each question names the file and lines it is about. Keep your code open and look things
             up whenever you like.
@@ -54,9 +64,14 @@ function Ready({ interview, onBegin }: { interview: InterviewDetail; onBegin: ()
               : 'The AI writes a report with a recommendation. A person reads it and decides.'}
           </li>
         </ul>
-        <Button variant="primary" className="mt-8 min-h-12 px-8 text-lg" onClick={onBegin}>
-          Begin
-        </Button>
+        <div className="act flex flex-col justify-between gap-8 p-(--pad)">
+          <p className="text-2xl leading-tight font-[600] [font-stretch:112%]">
+            You have {minutes} minutes. The clock starts when you press Begin.
+          </p>
+          <Button variant="primary" className="min-h-14 w-full text-lg" onClick={onBegin}>
+            Begin
+          </Button>
+        </div>
       </div>
     </>
   )

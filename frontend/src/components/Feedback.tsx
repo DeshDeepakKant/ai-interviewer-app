@@ -1,21 +1,36 @@
+import { CircleAlert, LoaderCircle } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { messageFor } from '../api/errors'
 import { Button } from './Button'
 
+/** Something is happening. The caller decides whether to announce it. */
+export function Working({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <p className={`flex items-start gap-2 text-muted ${className}`}>
+      <LoaderCircle aria-hidden="true" className="mt-[0.2em] size-[1.1em] shrink-0 animate-spin" />
+      <span>{children}…</span>
+    </p>
+  )
+}
+
 export function Loading({ children }: { children: ReactNode }) {
   return (
-    <p role="status" className="py-6 text-muted">
-      <span className="working">{children}…</span>
-    </p>
+    <div role="status" className="py-4">
+      <Working>{children}</Working>
+    </div>
   )
 }
 
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null
   return (
-    <p role="alert" className="mt-3 border-l-4 border-danger bg-danger-wash px-3 py-2 text-danger">
-      {typeof error === 'string' ? error : messageFor(error)}
-    </p>
+    <div
+      role="alert"
+      className="mt-3 flex items-start gap-2.5 rounded-control bg-danger-wash px-3.5 py-2.5 text-danger"
+    >
+      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0" />
+      <p className="min-w-0">{typeof error === 'string' ? error : messageFor(error)}</p>
+    </div>
   )
 }
 
@@ -31,8 +46,8 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
 }
 
 const TONES = {
-  plain: 'border-edge bg-raised text-ink',
-  caution: 'border-caution bg-caution-wash text-caution',
+  plain: 'bg-soft text-ink',
+  caution: 'bg-caution-wash text-caution',
 }
 
 export function Notice({
@@ -44,5 +59,7 @@ export function Notice({
   className?: string
   children: ReactNode
 }) {
-  return <div className={`border-l-4 px-4 py-3 ${TONES[tone]} ${className}`}>{children}</div>
+  return (
+    <div className={`rounded-inset px-4 py-3 ${TONES[tone]} ${className}`}>{children}</div>
+  )
 }

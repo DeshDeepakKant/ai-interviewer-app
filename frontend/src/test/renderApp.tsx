@@ -17,7 +17,7 @@ export function renderApp(path: string, { signedIn = true } = {}) {
       if (vi.isFakeTimers()) vi.advanceTimersByTime(ms)
     },
   })
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
         <App />
@@ -25,7 +25,7 @@ export function renderApp(path: string, { signedIn = true } = {}) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return { user, queryClient }
+  return { user, queryClient, unmount }
 }
 
 function CurrentPath() {

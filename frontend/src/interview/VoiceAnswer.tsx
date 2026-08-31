@@ -3,7 +3,8 @@
  * read and corrected before sending. Only the words are assessed, never fluency or accent, and
  * typing always works alongside.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Mic, Square } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../api/errors'
 import { Button } from '../components/Button'
 import { ErrorText } from '../components/Feedback'
@@ -92,10 +93,12 @@ export function RecordButton({ voice, disabled }: { voice: Voice; disabled: bool
   // The same button in both states, so the focus stays on it from start to stop
   return recording ? (
     <Button aria-keyshortcuts="Escape" onClick={stop}>
+      <Square aria-hidden="true" className="size-4 fill-current" />
       Stop recording
     </Button>
   ) : (
     <Button busy={disabled || step !== 'idle'} onClick={() => void record()}>
+      <Mic aria-hidden="true" className="size-4" />
       Record answer
     </Button>
   )
@@ -106,17 +109,17 @@ export function VoiceStatus({ voice, spoken }: { voice: Voice; spoken: boolean }
   const { step, seconds, heardNothing, problem, retry } = voice
   const recording = step === 'recording'
   return (
-    <div className="mt-3">
-      <div className="flex min-h-6 flex-wrap items-center gap-x-2 text-sm">
+    <div className="mt-2 px-1">
+      <div className="flex flex-wrap items-center gap-x-2 text-sm">
         {recording && (
-          <span aria-hidden="true" className="working inline-block size-2.5 rounded-full bg-danger" />
+          <span aria-hidden="true" className="inline-block size-2.5 animate-pulse rounded-full bg-current" />
         )}
         {/* Always mounted, so that each change inside it is announced */}
         <p role="status">{message(step, heardNothing, spoken)}</p>
         {recording && (
           <>
             {/* Outside the status, so the time is shown but not read out every second */}
-            <p role="timer" aria-label="Recording time" className="font-medium tabular-nums">
+            <p role="timer" aria-label="Recording time" className="font-[600] tabular-nums">
               {formatClock(seconds)}
             </p>
             <p className="text-muted">
@@ -135,10 +138,10 @@ export function VoiceStatus({ voice, spoken }: { voice: Voice; spoken: boolean }
   )
 }
 
-function message(step: Voice['step'], heardNothing: boolean, spoken: boolean): ReactNode {
+function message(step: Voice['step'], heardNothing: boolean, spoken: boolean): string | null {
   if (step === 'starting') return 'Waiting for the microphone. Allow it if your browser asks.'
   if (step === 'recording') return 'Recording…'
-  if (step === 'transcribing') return <span className="working">Transcribing…</span>
+  if (step === 'transcribing') return 'Transcribing…'
   if (heardNothing) return 'No speech was heard. Try again, or type your answer.'
   if (spoken) return 'Check the transcript and correct anything it misheard before sending.'
   return null

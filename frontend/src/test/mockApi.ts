@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 export interface ApiCall {
   /** Like "PATCH /auth/me", without the /api/v1 prefix. */
   route: string
+  query: URLSearchParams
   body: unknown
   token: string | null
 }
@@ -17,14 +18,15 @@ export const noContent = () => new Response(null, { status: 204 })
 export function mockApi(routes: Record<string, Reply>): ApiCall[] {
   const calls: ApiCall[] = []
   const all: Record<string, Reply> = {
-    'GET /config': { demo_mode: false, voice_enabled: false },
+    'GET /config': { demo_mode: false, voice_enabled: false, data_sent_to: [] },
     ...routes,
   }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const route = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`
+    const [path = '', query] = url.replace('/api/v1', '').split('?')
+    const route = `${init.method ?? 'GET'} ${path}`
     const authorization = new Headers(init.headers).get('Authorization')
     const body: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : init.body
-    const call = { route, body, token: authorization?.replace('Bearer ', '') ?? null }
+    const call = { route, query: new URLSearchParams(query), body, token: authorization?.replace('Bearer ', '') ?? null }
     calls.push(call)
     if (!(route in all)) {
       console.error(`mockApi has no route for ${route}`)

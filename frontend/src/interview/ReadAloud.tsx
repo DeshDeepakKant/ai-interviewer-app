@@ -1,3 +1,4 @@
+import { Square, Volume2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../components/Button'
 import { ErrorText } from '../components/Feedback'
@@ -69,6 +70,11 @@ export function ReadAloud({ text }: { text: string }) {
   return (
     <div>
       <Button onClick={state === 'idle' ? () => void play() : stop}>
+        {state === 'idle' ? (
+          <Volume2 aria-hidden="true" className="size-4" />
+        ) : (
+          <Square aria-hidden="true" className="size-4 fill-current" />
+        )}
         {state === 'idle' ? 'Read the question aloud' : 'Stop reading'}
       </Button>
       <ErrorText error={error} />

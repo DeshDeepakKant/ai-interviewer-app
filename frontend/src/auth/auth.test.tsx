@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { getSessionState } from '../api/session'
 import type { Role } from '../api/types'
 import { aUser } from '../test/fixtures'
-import { callsTo, failure, mockApi } from '../test/mockApi'
+import { callsTo, failure, mockApi, noContent } from '../test/mockApi'
 import { renderApp } from '../test/renderApp'
 
 const TOKENS = { access_token: 'access-1', refresh_token: 'refresh-1' }
@@ -58,6 +58,19 @@ describe('signing in', () => {
     await waitFor(() => expect(path()).toBe('/projects'))
   })
 
+  it('names the services that get the candidate’s data before they register', async () => {
+    const services = ['DeepSeek (China)', 'Google', 'Gnani.ai']
+    mockApi({
+      'GET /config': { demo_mode: false, voice_enabled: true, data_sent_to: services },
+    })
+    const { user } = renderApp('/register', { signedIn: false })
+    expect(
+      await screen.findByText(/you agree that AI services from DeepSeek \(China\), Google and Gnani\.ai/),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Sign in' }))
+    expect(screen.queryByText(/you agree that/)).not.toBeInTheDocument()
+  })
+
   it('says so when the session has ended', async () => {
     mockApi({
       'GET /auth/me': failure(401, 'Not authenticated'),
@@ -80,6 +93,7 @@ describe('signing in', () => {
     mockApi({
       ...LISTS,
       'GET /auth/me': aUser({ role: 'reviewer' }),
+      'POST /auth/logout': noContent(),
       'POST /auth/login': TOKENS,
     })
     const { user, queryClient } = renderApp('/review?mode=practice')

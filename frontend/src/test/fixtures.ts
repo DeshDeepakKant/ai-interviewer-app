@@ -119,6 +119,7 @@ export const aReport = (overrides: Partial<Report> = {}): Report => ({
   id: 'report-1',
   interview_id: 'interview-1',
   mode: 'interview',
+  candidate_email: 'asha@example.com',
   summary: 'Knows the retry logic well.',
   scores: [aScore()],
   recommendation: 'mixed',
@@ -127,6 +128,7 @@ export const aReport = (overrides: Partial<Report> = {}): Report => ({
   ],
   decision: null,
   decided_by: null,
+  can_review: true,
   stt_used: false,
   models: { strong: 'gemini-test' },
   prompt_versions: { rubric_score: 2 },
@@ -135,10 +137,12 @@ export const aReport = (overrides: Partial<Report> = {}): Report => ({
 
 export const asCandidateSees = (report: Report): Report => ({
   ...report,
+  candidate_email: null,
   recommendation: null,
   signals: null,
   decision: null,
   decided_by: null,
+  can_review: false,
   models: null,
   prompt_versions: null,
   scores: report.scores.map((score) => ({ ...score, human: null })),

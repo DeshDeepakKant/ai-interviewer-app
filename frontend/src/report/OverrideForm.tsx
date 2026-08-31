@@ -63,19 +63,19 @@ export function OverrideForm({ score, title, reportId, interviewId }: OverrideFo
   }
 
   return (
-    <form onSubmit={onSubmit} className="max-w-prose space-y-4 border-l-4 border-pen pl-4">
+    <form onSubmit={onSubmit} className="max-w-prose space-y-4 rounded-inset bg-pen-wash p-4 sm:p-5">
       <fieldset>
-        <legend className="font-medium">Your score for {title.toLowerCase()}</legend>
+        <legend className="font-[600]">Your score for {title.toLowerCase()}</legend>
         <p className="text-sm text-muted">
           The AI gave {score.score}. Its score stays visible beside yours.
         </p>
-        <div className="mt-2 flex gap-6">
+        <div className="mt-3 flex gap-2">
           {CHOICES.map((choice) => (
-            <label key={choice} className="flex items-center gap-2">
+            <label key={choice} className="option bg-field font-[550]">
               <input
                 type="radio"
                 name={`${id}-score`}
-                className="size-4 accent-pen"
+                className="size-4 translate-y-0.5 accent-[var(--act)]"
                 checked={value === choice}
                 onChange={() => setValue(choice)}
               />
@@ -85,7 +85,7 @@ export function OverrideForm({ score, title, reportId, interviewId }: OverrideFo
         </div>
       </fieldset>
       <div>
-        <label htmlFor={`${id}-reason`} className="font-medium">
+        <label htmlFor={`${id}-reason`} className="font-[600]">
           Reason (required)
         </label>
         <textarea
@@ -94,11 +94,11 @@ export function OverrideForm({ score, title, reportId, interviewId }: OverrideFo
           maxLength={MAX_REASON}
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          className={`${inputClass} mt-1`}
+          className={`${inputClass} mt-1.5`}
         />
       </div>
       <ErrorText error={problem ?? save.error} />
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" busy={save.isPending}>
           Save score
         </Button>

@@ -8,12 +8,12 @@ export function Transcript({ exchanges, repo }: { exchanges: Exchange[]; repo: L
   return (
     <ol className="divide-y divide-rule">
       {exchanges.map((exchange) => (
-        <li key={exchange.turnId} className="space-y-4 py-6 first:pt-0">
-          <p className="max-w-prose font-serif text-lg leading-snug">{exchange.question}</p>
+        <li key={exchange.turnId} className="space-y-4 py-7 first:pt-0 last:pb-0">
+          <p className="max-w-prose text-lg leading-snug font-[550]">{exchange.question}</p>
           <CodeRefList label="Code cited" values={exchange.citations} repo={repo} />
           {exchange.answer !== null && (
-            <div className="max-w-prose border-l-4 border-pen pl-4">
-              <p className="text-sm text-pen">Your answer</p>
+            <div className="answer">
+              <p className="text-sm font-[550] text-pen">Your answer</p>
               <p className="whitespace-pre-wrap">{exchange.answer}</p>
             </div>
           )}
@@ -27,7 +27,7 @@ export function Transcript({ exchanges, repo }: { exchanges: Exchange[]; repo: L
 export function Feedback({ feedback }: { feedback: NonNullable<Exchange['feedback']> }) {
   const { covered_points: covered, missing_points: missing } = feedback
   return (
-    <div className="max-w-prose space-y-3">
+    <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
       <PointList title="You covered" points={covered} />
       <PointList title="You could add" points={missing} />
       {covered.length + missing.length === 0 && (
@@ -41,8 +41,8 @@ function PointList({ title, points }: { title: string; points: string[] }) {
   if (points.length === 0) return null
   return (
     <div>
-      <p className="text-sm text-muted">{title}</p>
-      <ul className="list-disc pl-5 marker:text-muted">
+      <p className="text-sm font-[550] text-muted">{title}</p>
+      <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-muted">
         {points.map((point, index) => (
           <li key={index}>{point}</li>
         ))}

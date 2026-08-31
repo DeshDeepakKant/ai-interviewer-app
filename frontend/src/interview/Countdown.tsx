@@ -23,7 +23,7 @@ export function Countdown({ seconds }: { seconds: number }) {
       <p
         role="timer"
         aria-label="Time left"
-        className={`text-3xl leading-none font-medium tabular-nums ${low ? 'text-caution' : ''}`}
+        className={`rounded-control px-3 py-2 text-2xl leading-none font-[600] tabular-nums ${low ? 'bg-caution-wash text-caution' : 'bg-sheet'}`}
       >
         {formatClock(seconds)}
       </p>

@@ -13,7 +13,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     if (!this.state.failed) return this.props.children
     return (
       <main className="mx-auto max-w-prose px-5 py-16">
-        <h1 className="font-serif text-3xl">This page has stopped working.</h1>
+        <h1 className="text-3xl leading-tight">This page has stopped working.</h1>
         <p role="alert" className="mt-4 mb-6 text-lg text-muted">
           That is a fault in the app, not something you did. Everything you have sent is saved.
           Reload the page to carry on.

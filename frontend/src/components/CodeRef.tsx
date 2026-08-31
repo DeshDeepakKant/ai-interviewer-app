@@ -23,10 +23,16 @@ export function CodeRef({ value, repo }: { value: CodeRefType; repo?: LinkedRepo
     </>
   )
   const href = githubUrl(repo, value)
-  if (!href) return <code className="code-ref">{content}</code>
+  if (!href) {
+    return (
+      <code translate="no" className="code-ref">
+        {content}
+      </code>
+    )
+  }
   return (
     <a className="code-ref" href={href} target="_blank" rel="noreferrer">
-      {content}
+      <span translate="no">{content}</span>
       <span className="sr-only"> (opens GitHub in a new tab)</span>
     </a>
   )
@@ -49,9 +55,9 @@ export function CodeRefList({
 }) {
   if (values.length === 0) return null
   return (
-    <ul aria-label={label} className="listing">
+    <ul aria-label={label} className="selected-lines space-y-0.5">
       {values.map((value) => (
-        <li key={formatCodeRef(value)}>
+        <li key={formatCodeRef(value)} className="selected">
           <CodeRef value={value} repo={repo} />
         </li>
       ))}

@@ -7,6 +7,7 @@ import { AuthPage } from './auth/AuthPage'
 import { RequireRole, RequireSession, SignedOutOnly } from './auth/guards'
 import { homeFor, isCandidate, isReviewer } from './auth/useSession'
 import { CandidateHome } from './candidate/CandidateHome'
+import { linkClass } from './components/Button'
 import { Layout } from './components/Layout'
 import { PageHeader } from './components/Section'
 import { InterviewPage } from './interview/InterviewPage'
@@ -46,9 +47,9 @@ function Home() {
 function NotFound() {
   return (
     <PageHeader title="There is no page here">
-      <p className="mt-3 text-muted">
+      <p className="mt-3 text-lg text-muted">
         Check the address, or{' '}
-        <Link to="/" className="text-pen underline underline-offset-4">
+        <Link to="/" className={linkClass}>
           go to the start page
         </Link>
         .
