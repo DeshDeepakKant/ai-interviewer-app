@@ -50,3 +50,9 @@ export function requestIn(said: string): Request {
   if (REPEATS.test(rest)) return 'repeat'
   return words.endsWith('?') || ASKS.some((pattern) => pattern.test(rest)) ? 'ask' : null
 }
+
+/** Whether somebody asks for the question once more, or promises it, among other things. */
+export const isAboutRepeating = (said: string) =>
+  /\brepeat\b|\b(?:say|read|ask|tell)\b.{0,30}\bagain\b|\b(?:did not|didn['’]?t|could not|couldn['’]?t) (?:hear|catch)\b/i.test(
+    said,
+  )
