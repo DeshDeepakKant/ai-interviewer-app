@@ -10,6 +10,9 @@ from pydantic import BaseModel
 
 ModelTier = Literal["fast", "strong"]
 EmbedTask = Literal["document", "query"]
+# Texts per embedding request. Gemini's free tier allows 100 texts a minute, so two requests leave
+# about 10 for a live interview, which embeds one query per question.
+EMBED_BATCH_SIZE = 45
 
 
 class LLMError(Exception):
@@ -22,6 +25,20 @@ class LLMOutputError(LLMError):
 
 class LLMConfigError(LLMError):
     """A required setting (API key, model id) is missing or inconsistent."""
+
+
+class LLMQuotaError(LLMError):
+    """The provider's quota for the day is used up. str() is a sentence for people to read."""
+
+
+class LLMBudgetError(LLMError):
+    """Our own spending limit for the day is reached. str() is a sentence for people to read."""
+
+    def __init__(
+        self,
+        message: str = "This server has used up its AI budget for today. Try again tomorrow.",
+    ) -> None:
+        super().__init__(message)
 
 
 @dataclass(frozen=True)

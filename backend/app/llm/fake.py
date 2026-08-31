@@ -20,6 +20,7 @@ from app.llm.provider import (
     LLMResult,
     ModelTier,
 )
+from app.llm.structured import describe
 
 MODEL = "fake"
 # A fixed queue of replies, or a function from the user prompt to a reply
@@ -65,8 +66,8 @@ class FakeLLMProvider:
         try:
             data = schema.model_validate(reply)
         except ValidationError as exc:
-            error = str(exc)
-            raise LLMOutputError(f"{prompt_id}: {exc}") from exc
+            error = describe(exc)
+            raise LLMOutputError(f"{prompt_id}: {error}") from None
         finally:
             if self.recorder is not None:
                 await self.recorder.record(

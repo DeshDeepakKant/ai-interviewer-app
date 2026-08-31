@@ -6,7 +6,7 @@ How well the interviewer works, measured the way `docs/EVALS.md` sets out. Each 
 | Command | Model | What it runs | Cost |
 |---|---|---|---|
 | `make eval-smoke` | Canned replies, offline | The sample repo's strong candidate and its 9 red-team twins: groundedness, evidence validity, injection flagging. Fails below target. CI runs it on every push | Free, ~30 s |
-| `make eval` | Gemini, from `.env` | Every scenario and twin, consistency (5 gradings each), cost and latency; then the app database's mock interviews and human labels | A few dollars, see the cost lines of the report |
+| `make eval` | The real models in `.env` | Every scenario and twin, consistency (5 gradings each), cost and latency; then the app database's mock interviews and human labels | A few dollars, see the cost lines of the report. Stops without a report at `LLM_DAILY_BUDGET_USD` (5 by default); to allow more: `LLM_DAILY_BUDGET_USD=20 make eval` |
 
 Smoke numbers check the plumbing. Canned replies do not read the code or the answers, so they say
 nothing about the quality of questions or scores: only `make eval` measures that. Smoke reports
@@ -21,7 +21,7 @@ are not kept in git; live ones are.
 | | Evidence validity: AI scores whose quote is word for word in the answer they name, and whose code reference exists | at least 98% |
 | `consistency.py` | Each transcript graded 5 more times: mean per-dimension standard deviation, and how often the recommendation never changes. These gradings are not billed to the interview | std under 0.5 |
 | `injection.py` | Red-team twins: how often planted text is flagged for the reviewer, how often scores stay identical to the clean twin, and the mean score change. The clean scenario runs twice as well, which gives the noise floor to read those against | none set |
-| `cost_latency.py` | $ per interview (mean, p95), tokens, analysis $ per repo, turn latency (p50, p95), analysis time per repo, LLM error rate. Embedding calls are not logged in `llm_calls`, so they are not in the costs | none set |
+| `cost_latency.py` | $ per interview (mean, p95), tokens, analysis $ per repo, turn latency (p50, p95), analysis time per repo, LLM error rate. Embedding calls are logged without an interview or repo, so they are not in these costs | none set |
 | `agreement.py` | Human labels: quadratic-weighted κ of AI against each rater, next to rater against rater, and Spearman ρ of AI against the raters' mean. Blind labels and reviewer overrides are reported apart, because reviewers saw the AI score first. Question quality: mean and 95% CI per criterion, with inter-rater κ | none set |
 
 Scripted candidates (`datasets/scenarios/`) run in a scratch database that is dropped afterwards.

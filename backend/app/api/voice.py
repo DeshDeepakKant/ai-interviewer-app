@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, status
@@ -9,8 +10,10 @@ from app.voice.audio import DEMUXERS
 from app.voice.provider import AudioError, SpeechError, SpeechProvider
 
 router = APIRouter(prefix="/voice", tags=["voice"])
+logger = logging.getLogger(__name__)
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
+MAX_BODY_BYTES = 11 * 1024 * 1024  # leaves room for the form around the recording
 REQUESTS_PER_MINUTE = 20
 UNAVAILABLE = "The speech service did not respond. You can type your answer instead."
 
@@ -26,7 +29,7 @@ async def get_speech(request: Request, user: CurrentUser) -> SpeechProvider:
 SpeechDep = Annotated[SpeechProvider, Depends(get_speech)]
 
 
-@router.post("/transcribe")
+@router.post("/transcribe", max_body_size=MAX_BODY_BYTES)
 async def transcribe(audio: UploadFile, speech: SpeechDep) -> TranscriptOut:
     """The recording is never stored: it exists only while this request runs."""
     mime = (audio.content_type or "").partition(";")[0].strip().lower()
@@ -42,6 +45,7 @@ async def transcribe(audio: UploadFile, speech: SpeechDep) -> TranscriptOut:
     except AudioError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except SpeechError as exc:
+        logger.warning("speech failed: %s", exc)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, UNAVAILABLE) from exc
     return TranscriptOut(text=transcript.text, confidence=transcript.confidence)
 
@@ -55,5 +59,6 @@ async def synthesize(body: SynthesizeIn, speech: SpeechDep) -> Response:
     try:
         audio = await speech.synthesize(body.text)
     except SpeechError as exc:
+        logger.warning("speech failed: %s", exc)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, UNAVAILABLE) from exc
     return Response(audio.data, media_type=audio.mime, headers={"Cache-Control": "no-store"})

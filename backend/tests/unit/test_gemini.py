@@ -1,7 +1,10 @@
 """Runs the real SDK against a fake HTTP transport, so request shapes are checked too."""
 
+import asyncio
 import json
-from collections.abc import Callable
+import logging
+import traceback
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -12,14 +15,21 @@ from google.genai import types
 
 from app.core.config import ModelPrice, Settings
 from app.llm.factory import build_embeddings, build_llm
-from app.llm.gemini import GeminiEmbeddingProvider, GeminiProvider, create_client
+from app.llm.gemini import (
+    GeminiEmbeddingProvider,
+    GeminiProvider,
+    create_client,
+    create_embedding_client,
+)
 from app.llm.prompting import load_prompt
 from app.llm.provider import (
     CallContext,
     CallRecord,
+    EmbedTask,
     LLMConfigError,
     LLMError,
     LLMOutputError,
+    LLMQuotaError,
     LLMResult,
 )
 from app.llm.schemas import ResumeParse
@@ -39,18 +49,23 @@ class Recorder:
 class FakeApi:
     """Serves canned responses in order and keeps the requests."""
 
-    def __init__(self, *responses: httpx2.Response) -> None:
+    def __init__(
+        self, *responses: httpx2.Response | Exception, create: Callable[..., Any] = create_client
+    ) -> None:
         self._responses = list(responses)
         self.requests: list[dict[str, Any]] = []
         options = types.HttpOptions(
             httpx_async_client=httpx2.AsyncClient(transport=httpx2.MockTransport(self._handle)),
             retry_options=types.HttpRetryOptions(attempts=3, initial_delay=0.001, jitter=0.001),
         )
-        self.client = create_client("test-key", options)
+        self.client = create("test-key", options)
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append({"url": str(request.url), **json.loads(request.content)})
-        return self._responses.pop(0)
+        response = self._responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 def reply(content: object, **usage: int) -> httpx2.Response:
@@ -145,18 +160,44 @@ async def test_client_errors_are_not_retried() -> None:
     assert recorder.calls[0].error == "400 X"
 
 
+async def test_network_errors_are_failed_requests() -> None:
+    api, recorder = FakeApi(httpx2.ReadError("connection reset")), Recorder()
+    with pytest.raises(LLMError, match="fast-model failed: ReadError"):
+        await generate(api, recorder)
+    assert recorder.calls[0].error == "ReadError"
+
+
+async def test_error_bodies_stay_out_of_the_logs() -> None:
+    body = {"error": {"code": 400, "status": "X", "message": "private words"}}
+    with pytest.raises(LLMError) as error:
+        await generate(FakeApi(httpx2.Response(400, json=body)), Recorder())
+    assert "private words" not in "".join(traceback.format_exception(error.value))
+
+
+def embeddings(
+    api: FakeApi,
+    dim: int = 4,
+    recorder: Recorder | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> GeminiEmbeddingProvider:
+    prices = {"gemini-embedding-2": ModelPrice(input=Decimal("0.20"), output=Decimal(0))}
+    return GeminiEmbeddingProvider(
+        api.client, "gemini-embedding-2", dim, prices, recorder or Recorder(), sleep
+    )
+
+
 def vectors(count: int, dim: int) -> httpx2.Response:
     return httpx2.Response(200, json={"embeddings": [{"values": [0.5] * dim}] * count})
 
 
 async def test_embeddings_are_batched_one_content_per_text() -> None:
-    api = FakeApi(vectors(50, 4), vectors(1, 4))
-    provider = GeminiEmbeddingProvider(api.client, "gemini-embedding-2", 4)
-    result = await provider.embed([f"text {i}" for i in range(51)], "document")
+    api = FakeApi(vectors(45, 4), vectors(1, 4))
+    provider = embeddings(api, 4)
+    result = await provider.embed([f"text {i}" for i in range(46)], "document")
 
-    assert len(result) == 51
+    assert len(result) == 46
     first = api.requests[0]["requests"]
-    assert len(first) == 50
+    assert len(first) == 45
     assert first[0]["content"]["parts"][0]["text"] == "title: none | text: text 0"
     assert first[0]["outputDimensionality"] == 4
 
@@ -164,7 +205,123 @@ async def test_embeddings_are_batched_one_content_per_text() -> None:
 async def test_wrong_embedding_dimension_gives_a_clear_error() -> None:
     api = FakeApi(vectors(1, 3072))
     with pytest.raises(LLMConfigError, match="EMBED_DIM is 768 but gemini-embedding-2 returned"):
-        await GeminiEmbeddingProvider(api.client, "gemini-embedding-2", 768).verify_dimension()
+        await embeddings(api, 768).verify_dimension()
+
+
+PER_MINUTE = "EmbedContentRequestsPerMinutePerUserPerProjectPerModel-FreeTier"
+PER_DAY = "EmbedContentRequestsPerDayPerUserPerProjectPerModel-FreeTier"
+
+
+def quota_error(quota: str = PER_MINUTE, delay: str = "37s") -> httpx2.Response:
+    """What the free tier answers once its quota is used up."""
+    details = [
+        {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations": [{"quotaId": quota, "quotaValue": "100"}],
+        },
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
+    ]
+    error = {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "private words"}
+    return httpx2.Response(429, json={"error": error | {"details": details}})
+
+
+def embedder(
+    *responses: httpx2.Response, recorder: Recorder | None = None
+) -> tuple[GeminiEmbeddingProvider, FakeApi, list[float]]:
+    """A provider for vectors of 4 values, what it sends, and how long it waits."""
+    api = FakeApi(*responses, create=create_embedding_client)
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    return embeddings(api, recorder=recorder, sleep=sleep), api, waits
+
+
+async def test_a_used_up_minute_is_waited_out(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    provider, api, waits = embedder(vectors(45, 4), quota_error(delay="37s"), vectors(5, 4))
+    result = await provider.embed([f"text {i}" for i in range(50)], "document")
+
+    assert len(result) == 50
+    assert waits == [39]  # as long as Gemini asked, and 2 s more
+    assert api.requests[1] == api.requests[2]  # only the refused batch is sent again
+    assert "waiting 39 s" in caplog.text
+    assert "text 45" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("body", "wait"),
+    [
+        ({"error": {"details": [{"retryDelay": "12.5s"}]}}, 14.5),
+        ({"error": {"details": [{"retryDelay": "3600s"}]}}, 90),  # never longer than this at once
+        ({"error": {"details": [{"retryDelay": "soon"}]}}, 32),
+        ({"error": {"details": [None, {"retryDelay": 5, "violations": "x"}]}}, 32),
+        ({"error": {"details": "busy"}}, 32),
+        ({"error": {"code": 429}}, 32),
+        ({}, 32),
+        ([1, 2], 32),
+    ],
+)
+async def test_error_details_of_any_shape_give_a_wait(body: object, wait: float) -> None:
+    provider, _, waits = embedder(httpx2.Response(429, json=body), vectors(1, 4))
+    assert len(await provider.embed(["text"], "document")) == 1
+    assert waits == [wait]
+
+
+@pytest.mark.parametrize(("task", "tries"), [("document", 6), ("query", 3)])
+async def test_a_quota_that_stays_used_up_is_an_error(task: EmbedTask, tries: int) -> None:
+    provider, api, waits = embedder(*[quota_error() for _ in range(tries)])
+    with pytest.raises(LLMError, match="429 RESOURCE_EXHAUSTED") as error:
+        await provider.embed(["text"], task)
+    assert (len(api.requests), len(waits)) == (tries, tries - 1)
+    assert "private words" not in "".join(traceback.format_exception(error.value))
+
+
+async def test_a_used_up_day_fails_at_once_and_says_what_to_do() -> None:
+    provider, api, waits = embedder(quota_error(PER_DAY))
+    with pytest.raises(LLMQuotaError, match="Try again tomorrow, or enable billing"):
+        await provider.embed(["text"], "document")
+    assert (len(api.requests), waits) == (1, [])
+
+
+@pytest.mark.parametrize("quota", [PER_MINUTE, PER_DAY])
+async def test_a_used_up_quota_does_not_keep_the_worker_from_starting(quota: str) -> None:
+    provider, api, waits = embedder(quota_error(quota))
+    await provider.verify_dimension()
+    assert (len(api.requests), waits) == (1, [])
+
+
+async def test_every_embedding_request_is_recorded_with_its_cost() -> None:
+    usage = {"usageMetadata": {"promptTokenCount": 1000}}
+    counted = httpx2.Response(200, json=vectors(45, 4).json() | usage)
+    recorder = Recorder()
+    provider, _, _ = embedder(counted, quota_error(), vectors(1, 4), recorder=recorder)
+    await provider.embed(["x" * 300] * 46, "document")
+
+    assert {(c.prompt_id, c.prompt_version, c.model, c.tokens_out) for c in recorder.calls} == {
+        ("embed", 1, "gemini-embedding-2", 0)
+    }
+    assert [(c.ok, c.error, c.tokens_in, c.cost_usd) for c in recorder.calls] == [
+        (True, None, 1000, Decimal("0.0002")),
+        (False, "429 RESOURCE_EXHAUSTED", 0, 0),
+        (True, None, 100, Decimal("0.00002")),  # no usage in this reply: guessed from the length
+    ]
+
+
+async def test_the_startup_check_needs_no_database() -> None:
+    """On a new install the worker starts before the migrations have made llm_calls."""
+    recorder = Recorder()
+    provider, api, _ = embedder(vectors(1, 4), recorder=recorder)
+    await provider.verify_dimension()
+    assert (len(api.requests), recorder.calls) == (1, [])
+
+
+async def test_other_embedding_failures_are_not_waited_out() -> None:
+    provider, api, waits = embedder(failure(503), failure(400))
+    with pytest.raises(LLMError, match="400 X"):
+        await provider.embed(["text"], "document")
+    assert (len(api.requests), waits) == (2, [])  # the SDK itself retries a 503
 
 
 def test_gemini_without_a_key_is_refused(make_settings: Callable[..., Settings]) -> None:
@@ -174,4 +331,4 @@ def test_gemini_without_a_key_is_refused(make_settings: Callable[..., Settings])
 
 def test_embed_dim_must_match_the_column(make_settings: Callable[..., Settings]) -> None:
     with pytest.raises(LLMConfigError, match="code_chunks"):
-        build_embeddings(make_settings(llm_provider="fake", embed_dim=1536))
+        build_embeddings(make_settings(llm_provider="fake", embed_dim=1536), Recorder())

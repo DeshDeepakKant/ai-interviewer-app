@@ -1,15 +1,14 @@
 # Voice provider: Gnani.ai (Vachana)
 
-The spec calls the voice service "Gyani AI". The closest real service is **Gnani.ai**, whose speech API is
-branded **Vachana** (docs at https://docs.gnani.ai). This file records what its documentation says, what the
-adapter (`backend/app/voice/gyani.py`) does about it, and what is still unknown.
-
-Read on 2026-12-20 from the public docs. **No call to the live API has been made yet**: there was no key. The
-first run of `make test-live` with a key is the check that these notes are right.
-
-**To confirm first:** that your key comes from https://app.gnani.ai (Vachana). If "Gyani AI" is a different
-company, everything below is wrong and only `gyani.py` needs rewriting: the rest of the app sees only
+The spec's "Gyani AI" is **Gnani.ai**, whose speech API is branded **Vachana** (docs at
+https://docs.gnani.ai, keys from https://app.gnani.ai). This file records what its documentation says, what the
+adapter (`backend/app/voice/gyani.py`) does about it, and what is still unknown. The rest of the app sees only
 `SpeechProvider`.
+
+Read on 2026-12-20 from the public docs, and the pages on errors and limits again on 2026-12-29. `make test-live`
+passed against the real API on 2026-12-29: a synthesised sentence was transcribed back, silence gave an empty
+transcript, and a made-up key was refused so that the next key took over. Everything else here is what the docs
+say.
 
 ## Authentication
 
@@ -54,8 +53,8 @@ company, everything below is wrong and only `gyani.py` needs rewriting: the rest
 
 ## Limits and cost
 
-- **1 request per second per key and account**; some accounts allow only one request in flight. The adapter
-  sends one request at a time, at least a second apart, per API process.
+- **1 request per second per key and account**; some accounts allow only one request in flight. With each key,
+  the adapter sends one request at a time, at least a second apart, per API process.
 - 5,000 free credits on sign-up. Then STT ₹20 per audio hour, TTS ₹18 per 10,000 characters (before GST).
   A 30-minute interview with 10 spoken answers of a minute each and every question read aloud costs well
   under ₹5.
@@ -67,14 +66,33 @@ company, everything below is wrong and only `gyani.py` needs rewriting: the rest
 |---|---|---|
 | 400 / 500 (STT) | `{"success": false, "error": {"type", "message"}}` | fail; 500 is retried |
 | 400 / 500 (TTS) | `{"success": false, "message", "status_code"}` | fail; 500 is retried |
-| 401 / 403 / 429 | `{"detail": {"error_code", "message", "status_code"}}` | 429 retried; 401/403 fail |
-| 402 / 403 | out of credits | fail |
+| 401 / 403 / 429 | `{"detail": {"error_code", "message", "status_code"}}` | 429 retried; 401/403: next key |
+| 402 | out of credits; the body is not documented | next key |
 | 422 | `{"detail": [ … ]}` | fail |
 | 503 / 504 | `{"error", "code", "message"}` | retried |
 
 Retries: up to three, after 1, 2 and 4 s, for 429, 500, 503, 504 and connection errors. There is no
 `Retry-After` header. Error bodies are never logged or shown, since they may quote the request; the user sees
 "The speech service did not respond. You can type your answer instead."
+
+## Several keys
+
+`VOICE_PROVIDER_API_KEY` takes one key, or several separated by commas. They are used in turn, and when one
+fails the next takes over:
+
+- **401, 402, 403** (wrong key, no credit, no access to this service): the next key, at once. The refused key
+  is then skipped for 10 minutes, but only for that service. When all keys are refused the request fails;
+  later requests still try one key each, so that new credit is noticed.
+- **429, 500, 503, 504 and connection errors**: the next key, after the usual wait. More keys do not mean more
+  attempts.
+- **Anything else**, such as 400 or 422: the request itself is wrong, so no other key is tried.
+
+The log names a refused key by its position ("key 3 of 7"), never by its value. `make test-live` shows which
+keys work for text to speech.
+
+Several keys are backups, not extra speed. Gnani's docs say that limits apply "to each API key and to your
+account as a whole", and the adapter cannot tell which keys share an account: it paces each key by itself, and
+leaves the rest to the retries. How strictly the account limit is enforced is unverified.
 
 ## Privacy: open question
 

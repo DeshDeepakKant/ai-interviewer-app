@@ -1,7 +1,7 @@
 """Run the evals and write evals/reports/<date>-<sha>-<suite>.{json,md}.
 
     python -m evals.run smoke   offline: canned model replies, the sample repo; CI runs it
-    python -m evals.run full    live Gemini, every scenario, plus the app database's interviews
+    python -m evals.run full    the real models in .env, every scenario, and the app's interviews
 
 Run from backend/ with PYTHONPATH=.. (the Makefile does). Scripted runs go into a scratch
 database that is dropped afterwards. `full` then reads, and only reads, the app's database for the
@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.config import Settings
 from app.db.session import create_session_factory
 from app.llm.prompting import PROMPTS_DIR, load_prompt
+from app.llm.provider import LLMBudgetError
 from app.runtime import Runtime, build_runtime
 from app.services.interview.checkpoints import open_checkpointer
 from evals.runners import agreement, consistency, cost_latency, groundedness, injection, scenario
@@ -211,11 +212,16 @@ async def smoke() -> Report:
 
 async def full(names: Sequence[str], runs: int, app_database: bool) -> Report:
     settings = Settings()  # from .env, like the app
-    if settings.llm_provider != "gemini":
-        sys.exit("`make eval` needs a real model: set LLM_PROVIDER=gemini and its key in .env.")
+    if settings.llm_provider == "fake":
+        sys.exit(
+            "`make eval` needs a real model: set LLM_PROVIDER to gemini or deepseek in .env, "
+            "with its key and models."
+        )
     scenarios = scenario.load_all(names)
     if not scenarios:
         sys.exit(f"No scenarios named {', '.join(names)} in evals/datasets/scenarios/.")
+    limit = settings.llm_daily_budget_usd
+    print(f"Daily limit: ${limit} (LLM_DAILY_BUDGET_USD). Reaching it ends the run with no report.")
     report = Report("full", f"{settings.llm_model_fast} / {settings.llm_model_strong}")
     report.details["provenance"] = provenance(settings)
     await scripted(settings, scenarios, report, real_model=True, consistency_runs=runs)
@@ -228,7 +234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evals.run", description=__doc__.split("\n")[0])
     suites = parser.add_subparsers(dest="suite", required=True)
     suites.add_parser("smoke", help="offline, canned model replies; what CI runs")
-    live = suites.add_parser("full", help="live Gemini; costs money")
+    live = suites.add_parser("full", help="the real models in .env; costs money")
     live.add_argument("--scenario", action="append", default=[], help="only these (repeatable)")
     live.add_argument("--runs", type=int, default=consistency.RUNS, help="gradings per transcript")
     live.add_argument("--no-app-db", action="store_true", help="scripted candidates only")
@@ -237,7 +243,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.suite == "smoke":
         report = asyncio.run(smoke())
     else:
-        report = asyncio.run(full(args.scenario, args.runs, not args.no_app_db))
+        try:
+            report = asyncio.run(full(args.scenario, args.runs, not args.no_app_db))
+        except LLMBudgetError:
+            sys.exit("Reached the daily limit. To allow more: LLM_DAILY_BUDGET_USD=20 make eval")
     path = write(report)
     print(path.with_suffix(".md").read_text())
     print(f"Written to {path} and {path.with_suffix('.md').name}")

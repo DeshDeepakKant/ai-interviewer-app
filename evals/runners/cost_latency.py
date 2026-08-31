@@ -2,8 +2,8 @@
 
 Nothing here calls a model: it reads llm_calls, turns and repo_jobs.
 
-- Cost is the sum of llm_calls.cost_usd. Embedding calls are not written to llm_calls, so no
-  figure includes them. A NULL cost means the model had no price in config: the interview or
+- Cost is the sum of llm_calls.cost_usd. Embedding calls have no interview or repo id there, so
+  no figure includes them. A NULL cost means the model had no price in config: the interview or
   repo it belongs to is left out rather than counted as cheaper than it was.
 - Percentiles use the nearest-rank method, so they are always one of the measured values.
 - With nothing to measure a metric has value None and says "no data yet"; it is never zero.
@@ -148,7 +148,7 @@ def _known_costs(spends: Sequence[Spend], what: str) -> tuple[list[float], list[
 
 def _interview_cost_metrics(spends: Sequence[Spend]) -> list[Metric]:
     costs, caveats = _known_costs(spends, "interview")
-    about = "questions, answer judging and scoring; query embeddings are not recorded"
+    about = "questions, answer judging and scoring; query embeddings are not included"
     note = _note(costs, about, *caveats)
     # Tokens are recorded even when the price is not, so only call-less interviews drop out
     tokens = [float(spend.tokens) for spend in spends if spend.calls]
@@ -162,7 +162,7 @@ def _interview_cost_metrics(spends: Sequence[Spend]) -> list[Metric]:
 
 def _repo_cost_metric(spends: Sequence[Spend]) -> Metric:
     costs, caveats = _known_costs(spends, "repo")
-    about = "summaries of every analysis of the repo; embeddings are not recorded"
+    about = "summaries of every analysis of the repo; embeddings are not included"
     note = _note(costs, about, *caveats)
     return Metric("Analysis $ per repo (mean)", _mean(costs), len(costs), unit="$", note=note)
 
@@ -319,7 +319,9 @@ async def _call_outcomes(
     repo_ids: Sequence[UUID] | None,
 ) -> tuple[int, int]:
     """(calls, failed calls), over all calls or only those of the given interviews and repos."""
-    query = select(func.count(LLMCall.id), func.count(LLMCall.id).filter(LLMCall.ok.is_(False)))
+    query = select(
+        func.count(LLMCall.id), func.count(LLMCall.id).filter(LLMCall.ok.is_(False))
+    ).where(LLMCall.prompt_id != "embed")  # there, waiting for the quota is a failed call
     scope = []
     if interview_ids is not None:
         scope.append(LLMCall.interview_id.in_(interview_ids))
