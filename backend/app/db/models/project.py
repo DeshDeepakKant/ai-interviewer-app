@@ -50,7 +50,7 @@ class Claim(Base):
     __tablename__ = "claims"
     __table_args__ = (
         CheckConstraint("kind IN ('metric', 'feature', 'tech')", name="kind"),
-        CheckConstraint("status IN ('supported', 'unverified')", name="status"),
+        CheckConstraint("status IN ('supported', 'partial', 'unverified')", name="status"),
     )
 
     project_id: Mapped[UUID] = mapped_column(
@@ -59,6 +59,8 @@ class Claim(Base):
     text: Mapped[str] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), default="unverified")
+    # What was and was not found in the code, in a sentence for the candidate
+    note: Mapped[str | None] = mapped_column(Text)
     evidence_chunk_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid), default=list)
     # [{path, start_line, end_line}], copied from the chunks so the UI needs no extra query
     evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
