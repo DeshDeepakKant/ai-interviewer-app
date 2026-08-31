@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerMessage } from '../api/ws'
 import { anInterviewDetail, aQuestion, aTurn } from '../test/fixtures'
-import { appendText, currentExchange, initialState, reduce, type InterviewEvent } from './state'
+import { EXPLAIN } from './quickAnswers'
+import {
+  appendText,
+  currentExchange,
+  initialState,
+  reduce,
+  withNumbers,
+  type InterviewEvent,
+} from './state'
 
 const run = (...events: InterviewEvent[]) => events.reduce(reduce, initialState)
 const received = (message: ServerMessage): InterviewEvent => ({ type: 'received', message, at: 0 })
@@ -71,6 +79,37 @@ describe('interview state', () => {
     expect(state.draft).toBe('To survive')
     expect(currentExchange(state)?.turnId).toBe('turn-1')
     expect(state.error).toBe('Please send that again.')
+  })
+
+  it('does not put the words of a button in the box when the server reports an error', () => {
+    const state = run(
+      received(aQuestion()),
+      { type: 'answered', turnId: 'turn-1', text: EXPLAIN, keepDraft: true },
+      received({ type: 'error', code: 'llm_failed', message: 'Please send that again.' }),
+    )
+    expect(state.draft).toBe('')
+    expect(currentExchange(state)?.turnId).toBe('turn-1')
+  })
+
+  it('finds the follow-ups in a saved transcript, and believes the server when it says', () => {
+    const saved = loaded({
+      turns: [
+        aTurn(),
+        aTurn({ id: 'turn-2', idx: 1, role: 'candidate', text: 'To survive' }),
+        aTurn({ id: 'turn-3', idx: 2, text: 'How often?' }),
+        aTurn({ id: 'turn-4', idx: 3, role: 'candidate', text: 'Five times' }),
+        aTurn({ id: 'turn-5', idx: 4, text: 'And the lock?', citations: [] }),
+      ],
+    })
+    const numbers = (...events: InterviewEvent[]) =>
+      withNumbers(run(...events).exchanges).map(({ number, followup }) => [number, followup])
+    expect(numbers(saved)).toEqual([
+      [1, false],
+      [1, true],
+      [2, false],
+    ])
+    const last = received(aQuestion({ turn_id: 'turn-5', followup: true }))
+    expect(numbers(saved, last)[2]).toEqual([1, true])
   })
 
   it('adds a transcript after what is in the box, never in place of it', () => {

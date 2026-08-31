@@ -8,7 +8,10 @@ import { InterviewConnection } from './connection'
 import { loadDraft, saveDraft } from './draft'
 import { currentExchange, initialState, reduce } from './state'
 
-export type SpokenAnswer = Omit<AnswerMessage, 'type' | 'turn_id'>
+export interface Submission extends Omit<AnswerMessage, 'type' | 'turn_id'> {
+  /** The text did not come from the answer box, so what is in the box stays there. */
+  keepDraft?: boolean
+}
 
 function socketUrl(interviewId: string): string {
   const url = new URL(`/api/v1/interviews/${interviewId}/ws`, window.location.href)
@@ -55,10 +58,10 @@ export function useInterview(interviewId: string) {
   const current = currentExchange(state)
 
   const submit = useCallback(
-    (answer: SpokenAnswer) => {
+    ({ keepDraft = false, ...answer }: Submission) => {
       if (!current) return
       const sent = connection.current?.answer({ turn_id: current.turnId, ...answer })
-      if (sent) dispatch({ type: 'answered', turnId: current.turnId, text: answer.text })
+      if (sent) dispatch({ type: 'answered', turnId: current.turnId, text: answer.text, keepDraft })
     },
     [current],
   )

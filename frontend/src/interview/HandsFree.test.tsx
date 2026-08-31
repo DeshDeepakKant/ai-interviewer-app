@@ -13,7 +13,10 @@ import { callsTo, failure, mockApi } from '../test/mockApi'
 import { renderApp } from '../test/renderApp'
 
 const TRANSCRIBE = 'POST /voice/transcribe'
-const HEARD = { text: 'it backs off exponentially', confidence: 0.82 }
+const HEARD = {
+  text: 'it waits longer after every failure and then gives up',
+  confidence: 0.82,
+}
 
 /** Opens the interview page with voice on and a question asked. */
 async function join(routes: Record<string, unknown> = {}, refusal?: DOMException) {
@@ -40,7 +43,8 @@ async function join(routes: Record<string, unknown> = {}, refusal?: DOMException
 }
 
 const answerBox = () => screen.getByRole('textbox', { name: 'Your answer' })
-const listening = () => screen.findByText(/Listening\. Start speaking/)
+const listening = () => screen.findByText('Listening')
+const FINISHED = 'Sounds like you have finished.'
 /** In small steps, so that React catches up between one timer and the next, as it does live. */
 async function wait(ms: number) {
   for (let time = 0; time < ms; time += 100) await act(() => vi.advanceTimersByTimeAsync(100))
@@ -74,8 +78,10 @@ describe('answering by voice', () => {
     expect(FakeSocket.latest.answers).toEqual([])
 
     await wait(3600)
-    expect(screen.getByText('Sounds like you have finished.')).toBeInTheDocument()
-    await wait(5200)
+    expect(screen.getByText(FINISHED)).toBeInTheDocument()
+    await wait(6000)
+    expect(FakeSocket.latest.answers).toEqual([])
+    await wait(2200)
     expect(FakeSocket.latest.answers).toMatchObject([
       { turn_id: 'turn-1', text: HEARD.text, spoken: true, stt_confidence: 0.82 },
     ])
@@ -83,7 +89,7 @@ describe('answering by voice', () => {
 
   it('joins what is said after a pause for thought', async () => {
     let next = 0
-    const replies = [HEARD, { text: 'and then gives up', confidence: 0.6 }]
+    const replies = [HEARD, { text: 'but only five times', confidence: 0.6 }]
     await join({ [TRANSCRIBE]: () => replies[next++] })
     await listening()
 
@@ -92,8 +98,42 @@ describe('answering by voice', () => {
     await say()
     await wait(1600)
 
-    await waitFor(() => expect(answerBox()).toHaveValue(`${HEARD.text} and then gives up`))
+    await waitFor(() => expect(answerBox()).toHaveValue(`${HEARD.text} but only five times`))
     expect(FakeSocket.latest.answers).toEqual([])
+  })
+
+  it('does not send a short remark by itself', async () => {
+    const { user } = await join({
+      [TRANSCRIBE]: { text: 'yeah i can answer you', confidence: 0.9 },
+    })
+    await listening()
+    await say()
+    await wait(15_000)
+
+    expect(screen.getByText('Press Send when you are done.')).toBeInTheDocument()
+    expect(screen.queryByText(FINISHED)).not.toBeInTheDocument()
+    expect(FakeSocket.latest.answers).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(FakeSocket.latest.answers).toMatchObject([{ spoken: true }])
+  })
+
+  it('says what the microphone is doing at every moment', async () => {
+    let answer: (reply: unknown) => void = () => undefined
+    const { user } = await join({
+      [TRANSCRIBE]: () => new Promise((resolve) => (answer = resolve)),
+    })
+    await listening()
+    await say(500)
+    expect(screen.getByText('Hearing you')).toBeInTheDocument()
+    await wait(1700)
+    expect(screen.getByText('Writing down')).toBeInTheDocument()
+    answer(HEARD)
+    await listening()
+
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(screen.getByText('Mic paused')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Turn mic off' }))
+    expect(screen.getByText('Mic off')).toBeInTheDocument()
   })
 
   it.each([
@@ -104,13 +144,13 @@ describe('answering by voice', () => {
     await listening()
     await say()
     await wait(5200)
-    await screen.findByText('Sounds like you have finished.')
+    await screen.findByText(FINISHED)
 
     if (how === 'button') await user.click(screen.getByRole('button', { name: 'Keep editing' }))
     else await user.type(answerBox(), ' with jitter')
-    await wait(8000)
+    await wait(9000)
 
-    expect(screen.queryByText('Sounds like you have finished.')).not.toBeInTheDocument()
+    expect(screen.queryByText(FINISHED)).not.toBeInTheDocument()
     expect(FakeSocket.latest.answers).toEqual([])
   })
 
@@ -194,6 +234,7 @@ describe('answering by voice', () => {
 
     await user.click(screen.getByRole('button', { name: 'Read the question aloud' }))
     await screen.findByRole('button', { name: 'Stop reading' })
+    expect(screen.getByText('Question being read')).toBeInTheDocument()
     await say()
     await wait(2000)
 

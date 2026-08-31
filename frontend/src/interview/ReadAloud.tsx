@@ -82,7 +82,7 @@ export function ReadAloud({
 
   return (
     <div>
-      <Button onClick={state === 'idle' ? () => void play() : stop}>
+      <Button size="sm" onClick={state === 'idle' ? () => void play() : stop}>
         {state === 'idle' ? (
           <Volume2 aria-hidden="true" className="size-4" />
         ) : (

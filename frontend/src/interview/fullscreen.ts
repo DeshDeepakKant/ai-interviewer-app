@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 
-const supported = () => typeof document.documentElement.requestFullscreen === 'function'
+/** Not every browser can: Safari on an iPhone cannot. */
+export const canFillScreen = () => typeof document.documentElement.requestFullscreen === 'function'
 
 /** Browsers allow this only from a click. A refusal is not an error: the page works either way. */
 export function enterFullscreen(): void {
-  if (supported() && !document.fullscreenElement) {
+  if (canFillScreen() && !document.fullscreenElement) {
     void document.documentElement.requestFullscreen().catch(() => undefined)
   }
 }
@@ -21,5 +22,5 @@ export function useFullscreen() {
     document.addEventListener('fullscreenchange', update)
     return () => document.removeEventListener('fullscreenchange', update)
   }, [])
-  return { full, supported: supported(), enter: enterFullscreen }
+  return { full, supported: canFillScreen(), enter: enterFullscreen }
 }

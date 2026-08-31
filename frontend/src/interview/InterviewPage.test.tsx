@@ -105,6 +105,82 @@ describe('interview page', () => {
     expect(screen.getByText('2 of 4 topics covered')).toBeInTheDocument()
   })
 
+  it('gives a follow-up no number of its own', async () => {
+    const { user } = await join()
+    FakeSocket.latest.receive(aQuestion())
+    expect(screen.getByText('Question 1')).toBeInTheDocument()
+    expect(within(question()).queryByText('Follow-up')).not.toBeInTheDocument()
+
+    await user.type(answerBox(), 'It backs off')
+    await user.click(sendButton())
+    FakeSocket.latest.receive(aQuestion({ turn_id: 'turn-3', text: 'How often?', followup: true }))
+    expect(within(question()).getByText('Follow-up')).toBeInTheDocument()
+    expect(screen.queryByText('Question 2')).not.toBeInTheDocument()
+
+    await user.type(answerBox(), 'Five times')
+    await user.click(sendButton())
+    FakeSocket.latest.receive(aQuestion({ turn_id: 'turn-5', text: 'What about Redis?' }))
+    expect(screen.getByText('Question 2')).toBeInTheDocument()
+    expect(screen.getByText('Follow-up to question 1')).toBeInTheDocument()
+  })
+
+  it('asks for simpler words and keeps what was written so far', async () => {
+    const { user } = await join()
+    FakeSocket.latest.receive(aQuestion())
+    await user.type(answerBox(), 'Half an answer')
+    await user.click(screen.getByRole('button', { name: 'Explain the question' }))
+
+    expect(FakeSocket.latest.answers).toMatchObject([
+      { turn_id: 'turn-1', text: 'Could you explain the question in simpler words?', spoken: false },
+    ])
+    expect(answerBox()).toHaveValue('Half an answer')
+    expect(question()).toHaveTextContent('Putting the question in simpler words')
+  })
+
+  it('skips a question at once when nothing was written', async () => {
+    const { user } = await join()
+    FakeSocket.latest.receive(aQuestion())
+    await user.click(screen.getByRole('button', { name: 'Skip question' }))
+    expect(FakeSocket.latest.answers).toMatchObject([
+      { turn_id: 'turn-1', text: "I don't know. Next question, please." },
+    ])
+  })
+
+  it('asks before skipping deletes a draft', async () => {
+    const { user } = await join()
+    FakeSocket.latest.receive(aQuestion())
+    await user.type(answerBox(), 'Half an answer')
+    await user.click(screen.getByRole('button', { name: 'Skip question' }))
+    expect(FakeSocket.latest.answers).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Keep answering' }))
+    expect(answerBox()).toHaveValue('Half an answer')
+    await user.click(screen.getByRole('button', { name: 'Skip question' }))
+    await user.click(screen.getByRole('button', { name: 'Skip it' }))
+    expect(FakeSocket.latest.answers).toHaveLength(1)
+    expect(answerBox()).toHaveValue('')
+    expect(answerBox()).toHaveFocus()
+  })
+
+  it('offers neither while there is no question', async () => {
+    const { user } = await join()
+    for (const name of ['Explain the question', 'Skip question']) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true')
+      await user.click(screen.getByRole('button', { name }))
+    }
+    expect(FakeSocket.latest.answers).toEqual([])
+  })
+
+  it('counts the wait once it takes a while', async () => {
+    const { user } = await join()
+    FakeSocket.latest.receive(aQuestion())
+    await user.type(answerBox(), 'It backs off')
+    await user.click(sendButton())
+    expect(question()).not.toHaveTextContent(/\d s/)
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(question()).toHaveTextContent(/Reading your answer, [67] s/)
+  })
+
   it('keeps typed text and the question through a lost connection', async () => {
     const { user } = await join()
     FakeSocket.latest.receive(aQuestion())
@@ -196,12 +272,16 @@ describe('interview page', () => {
 
     await user.click(screen.getByRole('button', { name: 'End and score it' }))
     expect(callsTo(calls, END)).toHaveLength(1)
-    expect(await screen.findByText(/Scoring your answers/)).toBeInTheDocument()
+    const steps = await screen.findByRole('list', { name: 'From your answers to the report' })
+    expect(within(steps).getByText('Scoring your answers').closest('li')).toHaveAttribute(
+      'aria-current',
+      'step',
+    )
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
 
     server.stored = { ...server.stored, status: 'done' }
     await act(() => vi.advanceTimersByTimeAsync(2500))
-    expect(screen.getByRole('link', { name: 'Read the report' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open report' })).toHaveAttribute(
       'href',
       '/interviews/interview-1/report',
     )
@@ -213,17 +293,17 @@ describe('interview page', () => {
     server.stored = { ...server.stored, status: 'done' }
     FakeSocket.latest.receive({ type: 'ended', report_url: 'https://evil.example/' })
     await act(() => vi.advanceTimersByTimeAsync(2500))
-    expect(screen.getByRole('link', { name: 'Read the report' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open report' })).toHaveAttribute(
       'href',
       '/interviews/interview-1/report',
     )
   })
 
-  it('leads back to the projects when there is no such interview', async () => {
+  it('leads back to the list when there is no such interview', async () => {
     mockApi({ 'GET /auth/me': aUser(), [GET]: failure(404, 'No such interview') })
     renderApp('/interviews/interview-1')
     expect(await screen.findByRole('alert')).toHaveTextContent('No such interview')
-    expect(screen.getByRole('link', { name: 'Back to my projects' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to interviews' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 
@@ -251,7 +331,7 @@ describe('interview page', () => {
     })
     const { user } = renderApp('/interviews/interview-1')
     await user.click(await screen.findByRole('button', { name: 'Score it again' }))
-    expect(await screen.findByText(/Scoring your answers/)).toBeInTheDocument()
+    expect(await screen.findByText('Your answers are being scored.')).toBeInTheDocument()
     expect(callsTo(calls, 'POST /interviews/interview-1/score')).toHaveLength(1)
   })
 
