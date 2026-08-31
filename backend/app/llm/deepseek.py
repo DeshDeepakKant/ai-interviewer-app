@@ -7,6 +7,7 @@ import asyncio
 import json
 import math
 import random
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -31,6 +32,15 @@ MEANING = {401: "the {} API key is wrong", 402: "the {} balance is empty"}
 LONGEST_QUOTA_WAIT_S = 90
 # Thinking is on by default. Our level maps to DeepSeek's effort (low/high/max), or turns it off.
 _EFFORT = {"low": "low", "medium": "high", "high": "max", "xhigh": "max"}
+# Groq's gpt-oss models take an effort too, and none of them can turn reasoning off. At their
+# default (medium) a long document makes JSON mode fail every time, so the default here is low.
+_GPT_OSS_EFFORT = {"medium": "medium", "high": "high", "xhigh": "high"}
+
+
+def groq_fields(model: str, level: str | None) -> dict[str, Any]:
+    if "gpt-oss" not in model:
+        return {}  # other models refuse the setting
+    return {"reasoning_effort": _GPT_OSS_EFFORT.get(level or "", "low")}
 
 
 class _Message(BaseModel):
@@ -75,12 +85,14 @@ def _seconds(value: str | None) -> float | None:
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
-def _wrote_bad_json(response: httpx2.Response) -> bool:
-    """Groq checks JSON mode itself, and answers 400 when the model's reply is not JSON."""
+def _error_code(response: httpx2.Response) -> str:
+    """The short code of an error, such as "json_validate_failed". Never its message, which may
+    quote what we sent."""
     try:
-        return bool(response.json()["error"]["code"] == "json_validate_failed")
+        code = response.json()["error"]["code"]
     except (ValueError, KeyError, TypeError):
-        return False
+        return ""
+    return code if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,40}", code) else ""
 
 
 def _thinking_fields(level: str | None) -> dict[str, Any]:
@@ -101,6 +113,7 @@ class DeepSeekProvider:
         thinking_level: str | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         service: str = "DeepSeek",
+        model_fields: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         self._client = client
         self._models = models
@@ -109,6 +122,7 @@ class DeepSeekProvider:
         self._thinking = _thinking_fields(thinking_level)
         self._sleep = sleep
         self._service = service  # for error messages
+        self._model_fields = model_fields  # extra request fields that depend on the model
 
     async def generate_json[T: BaseModel](
         self,
@@ -140,6 +154,7 @@ class DeepSeekProvider:
                     "temperature": temperature,
                     # No max_tokens: thinking counts towards it, so a low limit cuts off the reply
                     **self._thinking,
+                    **(self._model_fields(model) if self._model_fields else {}),
                 }
             )
 
@@ -191,6 +206,8 @@ class DeepSeekProvider:
         except httpx2.HTTPError as exc:
             raise _Temporary(type(exc).__name__) from exc
         status = response.status_code
+        # Groq checks JSON mode itself, and answers 400 when the model's reply is not JSON
+        code = _error_code(response) if not response.is_success else ""
         wait_s = _seconds(response.headers.get("retry-after")) if status == 429 else None
         if wait_s is not None and wait_s > LONGEST_QUOTA_WAIT_S:
             raise LLMQuotaError(
@@ -198,11 +215,12 @@ class DeepSeekProvider:
             )
         if wait_s is not None:
             raise _RateLimited(wait_s)
-        if status in RETRY_STATUSES or (status == 400 and _wrote_bad_json(response)):
-            raise _Temporary(f"HTTP {status}")
+        detail = f" ({code})" if code else ""
+        if status in RETRY_STATUSES or (status == 400 and code == "json_validate_failed"):
+            raise _Temporary(f"HTTP {status}{detail}")
         if not response.is_success:
             meaning = f": {MEANING[status].format(self._service)}" if status in MEANING else ""
-            raise RequestFailed(f"HTTP {status}{meaning}")
+            raise RequestFailed(f"HTTP {status}{meaning or detail}")
         try:
             completion = _Completion.model_validate_json(response.content)
         except ValidationError:

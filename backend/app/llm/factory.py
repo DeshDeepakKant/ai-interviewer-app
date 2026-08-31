@@ -4,6 +4,7 @@ from app.llm.deepseek import (
     OPENROUTER_BASE_URL,
     DeepSeekProvider,
     create_deepseek_client,
+    groq_fields,
 )
 from app.llm.demo import DEMO_REPLIES
 from app.llm.fake import FakeEmbeddingProvider, FakeLLMProvider
@@ -76,7 +77,7 @@ def build_llm(settings: Settings, recorder: CallRecorder) -> LLMProvider:
 
 
 def _openai_style(settings: Settings, recorder: CallRecorder) -> LLMProvider:
-    """Groq and OpenRouter take the same requests as DeepSeek, without its thinking settings."""
+    """Groq and OpenRouter take the same requests as DeepSeek, without its thinking fields."""
     groq = settings.llm_provider == "groq"
     key, url = (
         (settings.groq_api_key, GROQ_BASE_URL)
@@ -95,6 +96,9 @@ def _openai_style(settings: Settings, recorder: CallRecorder) -> LLMProvider:
         recorder,
         thinking_level=None,
         service="Groq" if groq else "OpenRouter",
+        model_fields=(lambda model: groq_fields(model, settings.llm_thinking_level))
+        if groq
+        else None,
     )
 
 
