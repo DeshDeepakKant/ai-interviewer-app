@@ -63,8 +63,12 @@ services:
         value: gemini-embedding-2
       - key: LLM_DAILY_BUDGET_USD
         value: "2"
-      - key: VOICE_PROVIDER
-        value: "off"  # quoted, or YAML reads it as false
+      - key: VOICE_PROVIDER  # recorded answers go to Gnani.ai: see docs/VOICE_PROVIDER.md
+        value: gyani
+      - key: VOICE_PROVIDER_API_KEY  # one key, or several separated by commas
+        sync: false
+      - key: VOICE_NAME
+        value: Kaveri
 
       - key: WORKER_IN_API
         value: "true"
