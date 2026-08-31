@@ -46,24 +46,23 @@ If a deployment fails, the service's log says why, and the version before it kee
 
 ## Switch on the real models
 
-1. Get a key from [Groq](https://console.groq.com/keys) and one from
-   [Google AI Studio](https://aistudio.google.com). The app uses Groq for text and Google for
-   embeddings, so it needs both.
+1. Get keys from [Google AI Studio](https://aistudio.google.com) and one from
+   [Groq](https://console.groq.com/keys). The app asks Gemini first, and Groq only when Gemini
+   cannot answer (`LLM_BACKUPS` in `render.yaml`).
 2. If you turn on billing for either, set a spending limit there.
 3. In Render, open the `ai-interviewer` service, then **Environment**, and set:
 
    | Name | Value |
    |---|---|
-   | `LLM_PROVIDER` | `groq` |
+   | `GEMINI_API_KEY` | the Google keys, separated by commas: they are used in turn |
    | `GROQ_API_KEY` | the Groq key |
-   | `GEMINI_API_KEY` | the Google key |
    | `VOICE_PROVIDER_API_KEY` | the Gnani key, for answering by voice ([VOICE_PROVIDER.md](VOICE_PROVIDER.md)) |
 
 4. Choose **Save and deploy**. If a key is missing, the deployment fails and the log names it.
 5. Analyse your repos again. Those analysed in demo mode have no usable search index.
 
-To use DeepSeek instead, set `LLM_PROVIDER` to `deepseek` and `DEEPSEEK_API_KEY`, and change
-`LLM_MODEL_FAST` and `LLM_MODEL_STRONG` in `render.yaml` to `deepseek-flash` and `deepseek-v4-pro`.
+To use another service first, change `LLM_PROVIDER`, `LLM_MODEL_FAST`, `LLM_MODEL_STRONG` and
+`LLM_BACKUPS` in `render.yaml`, and set that service's key.
 
 On 2026-12-30 Groq's free tier allowed 100 requests a day and 8,000 tokens a minute for each model.
 The app waits when the minute's limit is reached. When the day's limit is reached it says so, and
@@ -73,8 +72,7 @@ On the unpaid tier of the Gemini API, an app may not serve users in the European
 Switzerland or the United Kingdom ([terms](https://aistudio.google.com/docs/terms)). Enable billing
 for the Google key before you share the site with people there.
 
-Change `LLM_PROVIDER` and the keys in the dashboard only. Render asks for them once and then
-leaves them alone. All other values are set again from `render.yaml` on every sync, so change those
+Change the keys in the dashboard only. Render asks for them once and then leaves them alone. All other values are set again from `render.yaml` on every sync, so change those
 in the file.
 
 `LLM_DAILY_BUDGET_USD` in `render.yaml` is `2`. Model calls stop once those of the last 24 hours have
@@ -167,6 +165,8 @@ Each of these is a separate step. Change `render.yaml` and push it.
         fromService: {type: web, name: ai-interviewer, envVarKey: LLM_PROVIDER}
       - key: GROQ_API_KEY
         fromService: {type: web, name: ai-interviewer, envVarKey: GROQ_API_KEY}
+      - key: LLM_BACKUPS
+        fromService: {type: web, name: ai-interviewer, envVarKey: LLM_BACKUPS}
       - key: GEMINI_API_KEY
         fromService: {type: web, name: ai-interviewer, envVarKey: GEMINI_API_KEY}
       - key: LLM_MODEL_FAST
@@ -181,8 +181,7 @@ Each of these is a separate step. Change `render.yaml` and push it.
         fromService: {type: web, name: ai-interviewer, envVarKey: LLM_DAILY_BUDGET_USD}
 ```
 
-Set `LLM_PROVIDER` on the web service before you add the worker. The worker needs a value there:
-`groq`, or `fake` for the demo mode. The worker copies these values on every sync. After you
+The worker copies these values on every sync. After you
 change a key on the web service, open the Blueprint and choose **Manual sync**.
 
 ## Other hosts
