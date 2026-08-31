@@ -11,7 +11,7 @@ import pytest
 
 from app.core.config import ModelPrice
 from app.llm import deepseek
-from app.llm.deepseek import DeepSeekProvider, create_deepseek_client
+from app.llm.deepseek import DeepSeekProvider, create_deepseek_client, groq_fields
 from app.llm.provider import CallRecord, LLMOutputError, LLMQuotaError
 from app.llm.schemas import ResumeParse
 from app.llm.structured import RequestFailed
@@ -214,6 +214,39 @@ async def test_a_reply_that_groq_refuses_as_bad_json_is_asked_for_again() -> Non
     refused = httpx2.Response(400, json={"error": {"code": "json_validate_failed"}})
     result = await parse(FakeApi(refused, reply(GOOD)).provider(Recorder()))
     assert result.data.skills == ["Python"]
+
+
+@pytest.mark.parametrize(
+    ("model", "level", "expected"),
+    [
+        ("openai/gpt-oss-20b", None, {"reasoning_effort": "low"}),
+        ("openai/gpt-oss-20b", "minimal", {"reasoning_effort": "low"}),
+        ("openai/gpt-oss-120b", "medium", {"reasoning_effort": "medium"}),
+        ("openai/gpt-oss-120b", "xhigh", {"reasoning_effort": "high"}),
+        ("llama-3.3-70b-versatile", "low", {}),
+    ],
+)
+def test_groq_sends_an_effort_only_to_models_that_take_one(
+    model: str, level: str | None, expected: dict[str, str]
+) -> None:
+    assert groq_fields(model, level) == expected
+
+
+async def test_model_fields_are_part_of_the_request() -> None:
+    api = FakeApi(reply(GOOD))
+    client = create_deepseek_client("k", transport=httpx2.MockTransport(api.handle))
+    provider = DeepSeekProvider(
+        client, MODELS, PRICES, Recorder(), model_fields=lambda model: {"reasoning_effort": model}
+    )
+    await parse(provider)
+    assert api.requests[0]["reasoning_effort"] == "deepseek-flash"
+
+
+async def test_an_error_names_its_code_but_not_its_message() -> None:
+    body = {"error": {"code": "context_length_exceeded", "message": "Asha Rao wrote this"}}
+    with pytest.raises(RequestFailed, match=r"HTTP 400 \(context_length_exceeded\)") as error:
+        await parse(FakeApi(httpx2.Response(400, json=body)).provider(Recorder()))
+    assert "Asha" not in str(error.value)
 
 
 async def test_gives_up_after_five_attempts() -> None:

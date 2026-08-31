@@ -8,7 +8,7 @@ migrations, then starts the server.
 Postgres and a Key Value queue (Redis). Render has no free plan for background workers, so the
 worker runs inside the web service.
 
-Status: live since 2026-12-29 at https://ai-interviewer-dpfz.onrender.com, in demo mode. The first
+Status: live since 2026-12-29 at https://ai-interviewer-dpfz.onrender.com. The first
 deployment took about three minutes, and the rate limit check below passed.
 
 ## What free means
