@@ -121,8 +121,10 @@ async def test_the_judge_gets_the_question_as_untrusted_data() -> None:
         answer="It loads the notes from disk and keeps the newest ones in memory for an hour",
         followups_used=0,
         time_left_s=60,
+        asked=[f"Why does {HOSTILE} cache them?"],
         context=CallContext(),
     )
+    assert "Questions already asked" in llm.calls[0].user  # so a follow-up can avoid them
     assert HOSTILE not in outside_blocks(llm.calls[0].user)
     assert result.data.covered_points == [f"Names {HOSTILE}"]
 

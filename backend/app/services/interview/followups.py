@@ -20,6 +20,7 @@ async def judge_answer(
     answer: str,
     followups_used: int,
     time_left_s: int,
+    asked: Sequence[str],
     context: CallContext,
 ) -> LLMResult[FollowupDecision]:
     prompt = load_prompt("followup_decide")
@@ -32,6 +33,10 @@ async def judge_answer(
     ]
     if claim:
         parts.append(untrusted("claim", claim))
+    if asked:
+        # Without these the model asks for what it has already been told
+        listed = "\n".join(f"- {earlier}" for earlier in asked)
+        parts.append("Questions already asked:\n" + untrusted("questions", listed))
     parts.append(untrusted("answer", answer))
     return await llm.generate_json(
         prompt_id=prompt.id,

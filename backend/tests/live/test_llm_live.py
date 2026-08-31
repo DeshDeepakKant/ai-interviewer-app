@@ -116,6 +116,7 @@ async def followup_decide(llm: LLMProvider) -> None:
         answer="It is a cache, so it makes things faster.",
         followups_used=0,
         time_left_s=900,
+        asked=[QUESTION],
         context=CallContext(),
     )
     assert result.data.depth <= 2

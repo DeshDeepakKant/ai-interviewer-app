@@ -275,6 +275,8 @@ class InterviewEngine:
             await session.execute(insert(Turn).values(**turn).on_conflict_do_nothing())
             await session.commit()
 
+            asked = [t.text for t in await session.scalars(_turns(interview.id, "interviewer"))]
+            await session.commit()
             result = await judge_answer(
                 self._runtime.llm,
                 question=question["text"],
@@ -283,6 +285,7 @@ class InterviewEngine:
                 answer=reply["text"],
                 followups_used=state["followups_used"],
                 time_left_s=time_left_s(interview, self._now()),
+                asked=asked,
                 context=CallContext(interview_id=interview.id),
             )
             decision = result.data
