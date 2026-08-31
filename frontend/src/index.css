@@ -330,6 +330,17 @@
   }
 }
 
+/* The interviewer is speaking */
+.voice-bar {
+  animation: speak 700ms ease-in-out infinite alternate;
+}
+
+@keyframes speak {
+  from {
+    transform: scaleY(0.35);
+  }
+}
+
 @keyframes select {
   from {
     background-size: 0% 100%;

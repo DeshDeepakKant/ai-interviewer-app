@@ -19,7 +19,7 @@ interface Options {
   enabled: boolean
   /** The question being answered. Words heard for one question never reach another. */
   turnId: string | null
-  /** False while there is nothing to answer, or while the question is being read out. */
+  /** False while there is nothing to answer, or while the interviewer is speaking. */
   listening: boolean
   onHeard: (text: string, confidence: number | null) => void
   /** A long silence after speaking: the answer may be finished. */

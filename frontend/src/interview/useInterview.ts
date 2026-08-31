@@ -20,6 +20,9 @@ function socketUrl(interviewId: string): string {
 }
 
 /** Joins an interview and stays in it until it ends or the component goes away. */
+/** The server says the same when it ends the interview itself. */
+export const FAREWELL = 'Thank you for talking with me. Your report is being prepared.'
+
 export function useInterview(interviewId: string) {
   const queryClient = useQueryClient()
   const [state, dispatch] = useReducer(reduce, interviewId, (id) => ({
@@ -69,13 +72,14 @@ export function useInterview(interviewId: string) {
   /** For when no reply comes. The server ignores it if the first copy did arrive. */
   const resendLast = useCallback(() => {
     const last = state.exchanges.at(-1)
-    if (!last?.answer || connection.current?.resend()) return
+    if (!last || last.answer === null || connection.current?.resend()) return
     // Answered before this page was loaded, so only the text is known
     connection.current?.answer({
       turn_id: last.turnId,
       text: last.answer,
       spoken: false,
       stt_confidence: null,
+      ...(last.answer === '' && { out_of_time: true }),
     })
   }, [state.exchanges])
 
@@ -87,7 +91,7 @@ export function useInterview(interviewId: string) {
     queryClient.setQueryData(interviewQuery(interviewId).queryKey, (old) =>
       old ? { ...old, ...interview } : old,
     )
-    dispatch({ type: 'ended' })
+    dispatch({ type: 'ended', remark: FAREWELL })
   }, [interviewId, queryClient])
 
   const setDraft = useCallback((text: string) => dispatch({ type: 'draft-changed', text }), [])

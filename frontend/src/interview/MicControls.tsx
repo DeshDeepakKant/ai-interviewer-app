@@ -13,7 +13,7 @@ interface MicStatusProps {
   mic: HandsFree
   /** There are spoken words in the box already. */
   spoken: boolean
-  /** The question is being read out. */
+  /** The interviewer is speaking. */
   reading: boolean
   /** There is a question to answer. */
   waiting: boolean
@@ -84,8 +84,8 @@ function describe(
   if (reading) {
     return {
       icon: Volume2,
-      title: 'Question being read',
-      text: 'The mic listens again when it ends.',
+      title: 'Interviewer speaking',
+      text: 'The mic listens again when they finish.',
     }
   }
   if (!waiting) {
@@ -98,7 +98,7 @@ function describe(
       ? 'No words were made out. Say it again, or type your answer.'
       : spoken
         ? 'Carry on, or correct anything misheard.'
-        : 'Start speaking when you are ready, or type.',
+        : 'Answer or ask when you are ready. You can also type.',
     live: true,
   }
 }

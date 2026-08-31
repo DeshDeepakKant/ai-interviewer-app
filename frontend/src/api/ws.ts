@@ -16,6 +16,8 @@ export interface AnswerMessage {
   text: string
   stt_confidence: number | null
   spoken: boolean
+  /** The time for this question is over: go on to the next. Only then may the text be empty. */
+  out_of_time?: boolean
 }
 
 export interface EndMessage {
@@ -34,6 +36,16 @@ export interface QuestionMessage {
   focus: Dimension | null
   /** Asked about the same lines as the question before it. */
   followup: boolean
+  /** What the interviewer says before asking. It may have come ahead as a `remark`. */
+  remark: string | null
+  /** Seconds meant for this question. */
+  time_s: number
+}
+
+/** Something the interviewer says while the next question is still being written. */
+export interface RemarkMessage {
+  type: 'remark'
+  text: string
 }
 
 export interface StatusMessage {
@@ -54,6 +66,8 @@ export interface FeedbackMessage {
 export interface EndedMessage {
   type: 'ended'
   report_url: string
+  /** The interviewer's closing words. Null if it had ended before. */
+  remark: string | null
 }
 
 export interface ErrorMessage {
@@ -64,6 +78,7 @@ export interface ErrorMessage {
 
 export type ServerMessage =
   | QuestionMessage
+  | RemarkMessage
   | StatusMessage
   | FeedbackMessage
   | EndedMessage
@@ -71,7 +86,14 @@ export type ServerMessage =
 
 export const MAX_ANSWER_LENGTH = 8000
 
-const SERVER_TYPES = new Set<unknown>(['question', 'status', 'feedback', 'ended', 'error'])
+const SERVER_TYPES = new Set<unknown>([
+  'question',
+  'remark',
+  'status',
+  'feedback',
+  'ended',
+  'error',
+])
 
 /** Returns null for anything this client does not understand. */
 export function parseServerMessage(data: unknown): ServerMessage | null {

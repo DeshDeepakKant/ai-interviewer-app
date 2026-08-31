@@ -14,6 +14,15 @@ export interface Exchange {
   citations: CodeRef[]
   /** Asked about the same lines as the question before it, so it has no number of its own. */
   followup: boolean
+  /** What the interviewer said first: a reply to a doubt, or a word before the next question. */
+  remark: string | null
+  /** The same words as the question before it, whose doubt was answered in the remark. */
+  repeated: boolean
+  /** Seconds meant for it. Null until the server has said so. */
+  timeS: number | null
+  /** It came while this page was open, so its remark is new too. */
+  live: boolean
+  /** Empty when the time for the question ran out. */
   answer: string | null
   feedback: Pick<FeedbackMessage, 'covered_points' | 'missing_points'> | null
 }
@@ -29,6 +38,8 @@ export interface InterviewState {
   /** Time left when the server last said so, and when that was. */
   clock: { secondsLeft: number; at: number } | null
   topics: { covered: number; total: number } | null
+  /** What the interviewer is saying while the next question is on its way, or at the end. */
+  remark: string | null
   error: string | null
 }
 
@@ -43,7 +54,7 @@ export type InterviewEvent =
   | { type: 'draft-appended'; text: string }
   /** `keepDraft` when what was sent did not come from the answer box. */
   | { type: 'answered'; turnId: string; text: string; keepDraft?: boolean }
-  | { type: 'ended' }
+  | { type: 'ended'; remark: string }
 
 export const initialState: InterviewState = {
   connection: 'connecting',
@@ -53,6 +64,7 @@ export const initialState: InterviewState = {
   draft: '',
   clock: null,
   topics: null,
+  remark: null,
   error: null,
 }
 
@@ -84,11 +96,12 @@ export function reduce(state: InterviewState, event: InterviewEvent): InterviewS
       return {
         ...state,
         draft: event.keepDraft ? state.draft : '',
+        remark: null,
         error: null,
         exchanges: update(state.exchanges, event.turnId, { answer: event.text }),
       }
     case 'ended':
-      return { ...state, ended: true, error: null }
+      return { ...state, ended: true, remark: event.remark, error: null }
   }
 }
 
@@ -110,10 +123,16 @@ function receive(state: InterviewState, message: ServerMessage, at: number): Int
         // A question we already have is the server repeating itself after a reconnect. It knows
         // for sure whether this is a follow-up; the saved transcript does not say.
         exchanges: state.exchanges.some(({ turnId }) => turnId === message.turn_id)
-          ? update(state.exchanges, message.turn_id, { followup: message.followup })
-          : [...state.exchanges, fromQuestion(message)],
+          ? update(state.exchanges, message.turn_id, {
+              followup: message.followup,
+              timeS: message.time_s,
+            })
+          : [...state.exchanges, fromQuestion(message, state.exchanges.at(-1))],
+        remark: null,
         error: null,
       }
+    case 'remark':
+      return { ...state, remark: message.text }
     case 'status':
       return {
         ...state,
@@ -137,7 +156,7 @@ function receive(state: InterviewState, message: ServerMessage, at: number): Int
     case 'error':
       return returnAnswer({ ...state, error: message.message })
     case 'ended':
-      return { ...state, ended: true, error: null }
+      return { ...state, ended: true, remark: message.remark, error: null }
   }
 }
 
@@ -175,6 +194,10 @@ export function toExchanges(turns: Turn[]): Exchange[] {
         difficulty: turn.difficulty,
         citations: turn.citations,
         followup: last !== undefined && isFollowup(turn, last),
+        remark: turn.remark,
+        repeated: last?.question === turn.text,
+        timeS: null,
+        live: false,
         answer: null,
         feedback: null,
       })
@@ -214,6 +237,8 @@ function merge(local: Exchange[], saved: Exchange[]): Exchange[] {
       return {
         ...exchange,
         followup: known.followup,
+        timeS: known.timeS,
+        live: known.live,
         answer: exchange.answer ?? known.answer,
         feedback: known.feedback,
       }
@@ -222,13 +247,17 @@ function merge(local: Exchange[], saved: Exchange[]): Exchange[] {
   ]
 }
 
-const fromQuestion = (message: QuestionMessage): Exchange => ({
+const fromQuestion = (message: QuestionMessage, previous?: Exchange): Exchange => ({
   turnId: message.turn_id,
   question: message.text,
   topic: message.topic,
   difficulty: message.difficulty,
   citations: message.citations,
   followup: message.followup,
+  remark: message.remark,
+  repeated: previous?.question === message.text,
+  timeS: message.time_s,
+  live: true,
   answer: null,
   feedback: null,
 })
