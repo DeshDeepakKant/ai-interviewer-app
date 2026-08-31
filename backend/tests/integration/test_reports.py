@@ -149,6 +149,18 @@ def test_evidence_that_stays_unverifiable_is_flagged_with_zero_confidence(
     assert (good_item["flagged"], good_item["confidence"]) == (False, 0.8)
 
 
+def test_a_discarded_duplicate_does_not_flag_the_score_that_is_kept(
+    client: TestClient, sign_in: SignIn, finish_interview: Finish, run_jobs: RunJobs
+) -> None:
+    headers = sign_in()
+    interview_id, turn_id = finish_interview(headers)
+    kept = score(turn_id, "design_reasoning")
+    worse = score(turn_id, "design_reasoning", code_ref="made/up.py:1-2") | {"confidence": 0.1}
+    run_jobs(replies={"rubric_score": [rubric(worse, kept)]})
+    [item] = get_report(client, interview_id, headers)["scores"]
+    assert (item["flagged"], item["confidence"]) == (False, 0.8)
+
+
 def test_failed_scoring_is_visible(
     client: TestClient, sign_in: SignIn, finish_interview: Finish, run_jobs: RunJobs
 ) -> None:

@@ -1,5 +1,6 @@
 """Rubric scoring. Every score must point at words the candidate said and at code that exists."""
 
+import logging
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -16,6 +17,13 @@ from app.runtime import Runtime
 from app.services.injection import Finding, scan, to_signal
 
 LOW_STT_CONFIDENCE = 0.7
+logger = logging.getLogger(__name__)
+# Models retype punctuation: a quote with a different kind of hyphen is still the same words
+_LOOKALIKES = str.maketrans(
+    dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-")
+    | dict.fromkeys("\u2018\u2019", "'")
+    | dict.fromkeys("\u201c\u201d", '"')
+)
 _CODE_REF = re.compile(r"(?P<path>.+):(?P<start>\d+)-(?P<end>\d+)")
 NO_EVIDENCE_SUMMARY = (
     "The interview ended before any question was answered, so there is nothing to assess."
@@ -66,7 +74,7 @@ async def score_interview(runtime: Runtime, interview_id: UUID) -> None:
                     confidence=0.0 if unverified else item.confidence,
                     quote=item.quote,
                     turn_id=UUID(item.turn_id) if item.turn_id in candidate_turns else None,
-                    code_ref=item.code_ref or None,
+                    code_ref=item.code_ref.translate(_LOOKALIKES) or None,
                     rationale=item.rationale,
                     flagged=unverified,
                 )
@@ -104,7 +112,11 @@ async def grade(
             temperature=0,
             context=CallContext(interview_id=interview.id),
         )
-        problems = await evidence_problems(session, repo_ids, turns, reply.data.scores)
+        # Only the scores that will be kept: a discarded duplicate must not flag them
+        scores = _one_per_dimension(reply.data.scores)
+        problems = await evidence_problems(session, repo_ids, turns, scores)
+        if problems:
+            logger.warning("unverified evidence, attempt %d: %s", attempt + 1, problems)
         if not problems or attempt == 1:
             break
         listed = "\n".join(f"- {name}: {'; '.join(what)}" for name, what in problems.items())
@@ -138,16 +150,16 @@ async def evidence_problems(
 
 
 def is_verbatim(quote: str, text: str) -> bool:
-    """Exact match, except that runs of whitespace count as one space."""
+    """Exact match, except for runs of whitespace and look-alike punctuation."""
 
     def normalise(value: str) -> str:
-        return " ".join(value.split())
+        return " ".join(value.translate(_LOOKALIKES).split())
 
     return bool(normalise(quote)) and normalise(quote) in normalise(text)
 
 
 async def _code_exists(session: AsyncSession, repo_ids: Sequence[UUID], ref: str) -> bool:
-    match = _CODE_REF.fullmatch(ref.strip())
+    match = _CODE_REF.fullmatch(ref.translate(_LOOKALIKES).strip())
     if match is None:
         return False
     start, end = int(match["start"]), int(match["end"])
