@@ -66,6 +66,35 @@ export function stubMicrophone(refusal?: DOMException) {
   return { getUserMedia, track }
 }
 
+/** Stands in for Web Audio. `level` is how loud the microphone is, from 0 to 1. */
+export class FakeAudioContext {
+  static level = 0
+
+  static install(): void {
+    FakeAudioContext.level = 0
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+  }
+
+  state = 'suspended'
+  resume(): Promise<void> {
+    this.state = 'running'
+    return Promise.resolve()
+  }
+  close(): Promise<void> {
+    this.state = 'closed'
+    return Promise.resolve()
+  }
+  createMediaStreamSource() {
+    return { connect: () => undefined }
+  }
+  createAnalyser() {
+    return {
+      fftSize: 32,
+      getFloatTimeDomainData: (samples: Float32Array) => samples.fill(FakeAudioContext.level),
+    }
+  }
+}
+
 /** jsdom cannot play audio or make object URLs for it. Records what would have played. */
 export function stubPlayback() {
   const played: HTMLMediaElement[] = []

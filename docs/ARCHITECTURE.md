@@ -142,7 +142,8 @@ class SpeechProvider(Protocol):
 ```
 
 - The spec's "Gyani AI" is Gnani.ai's Vachana API. The adapter is `backend/app/voice/gyani.py`; `VOICE_PROVIDER` picks `gyani`, `fake` or `off`. API facts and open questions are in `docs/VOICE_PROVIDER.md`.
-- MVP voice is **turn-based** (record answer → upload → transcribe → candidate checks the text → send), not full-duplex streaming. Streaming is a stretch goal.
+- Voice is **hands-free but turn-based**, not full-duplex streaming. The microphone stays on; the browser tells speech from silence by loudness, uploads each stretch of speech at a pause (1.5 s) to `POST /voice/transcribe`, and after a longer silence (5 s) counts down 5 s before sending the answer. The candidate can stop the countdown, edit the words, or turn the mic off.
+- The interview asks for full screen and shows the candidate's camera in a corner with a face count made in the browser. No picture is sent or stored, and it affects no score.
 - Raw audio is never stored: it exists only during the transcribe request. The turn keeps the checked transcript as its text, `spoken = true` and `stt_confidence`, which is null when the provider reports none (Vachana does not).
 - Scoring uses the transcript only. The rubric explicitly ignores accent, fluency and filler words; the report shows which answers were spoken, and low STT confidence (below 0.7, when reported) becomes a signal for the reviewer.
 

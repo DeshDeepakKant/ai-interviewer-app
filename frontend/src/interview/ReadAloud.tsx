@@ -12,10 +12,23 @@ interface Playback {
 }
 
 /** Reads the question out when asked to. Nothing plays by itself. Give it a key per question. */
-export function ReadAloud({ text }: { text: string }) {
+export function ReadAloud({
+  text,
+  onPlayingChange,
+}: {
+  text: string
+  onPlayingChange?: (playing: boolean) => void
+}) {
   const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle')
   const [error, setError] = useState<unknown>(null)
   const playback = useRef<Playback>({ request: null, url: null, audio: null })
+
+  const playing = state === 'playing'
+  useEffect(() => {
+    if (!playing || !onPlayingChange) return
+    onPlayingChange(true)
+    return () => onPlayingChange(false)
+  }, [playing, onPlayingChange])
 
   useEffect(() => {
     const current = playback.current
