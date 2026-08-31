@@ -20,6 +20,7 @@ from tree_sitter import Language as Grammar
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
+from app.services.repo_analyzer.clone import CloneError
 from app.services.repo_analyzer.types import CodeEdge, CodeGraph, CodeNode, NodeKind, SourceFile
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,11 @@ MAX_NESTING = 50
 MAX_HOPS = 40
 MAX_PARTS = 10
 _READ_BYTES = 64 * 1024
+
+# Limits for the whole repo, which is in memory at once. Passing one of them ends the analysis.
+MAX_SYMBOLS = 20_000
+MAX_NAMES = 400_000  # ordinary code has 10 to 20 for each symbol
+MAX_BUILD_SECONDS = 300.0  # this runs in a thread, which nothing outside can stop
 
 # Stand-ins for receivers, spelled so that they can't clash with an identifier
 _THIS = "<this>"
@@ -53,8 +59,12 @@ def split_lines(text: str) -> list[str]:
 
 
 def build_graph(files: Sequence[SourceFile]) -> CodeGraph:
-    """Files, classes and functions, with what they define, import and call. Blocking."""
-    readers = {file.path: _read(file) for file in files}
+    """Files, classes and functions, with what they define, import and call. Blocking.
+
+    Raises CloneError if the repo is too large for the limits above.
+    """
+    deadline = time.monotonic() + MAX_BUILD_SECONDS
+    readers = _read_all(files, deadline)
     resolver = _Resolver(readers)
     nodes: list[CodeNode] = []
     edges: dict[CodeEdge, None] = {}  # a dict keeps the order and drops duplicates
@@ -74,10 +84,12 @@ def build_graph(files: Sequence[SourceFile]) -> CodeGraph:
         nodes.extend(reader.nodes())
         edges.update((CodeEdge(src, dst, "defines"), None) for src, dst in reader.defines)
         for wanted in reader.imports:
+            _check_time(deadline)
             target = resolver.imported_file(wanted)
             if target is not None and target != file.path:
                 edges[CodeEdge(file.path, target, "imports")] = None
         for call in reader.calls:
+            _check_time(deadline)
             callee = resolver.callee(call)
             if callee is not None and callee != call.scope.owner:
                 edges[CodeEdge(call.scope.owner, callee, "calls")] = None
@@ -144,10 +156,37 @@ def _grammar(name: str) -> Grammar:
     return get_language(name)
 
 
-def _read(file: SourceFile) -> "_Reader":
+def _read_all(files: Sequence[SourceFile], deadline: float) -> dict[str, "_Reader"]:
+    readers: dict[str, _Reader] = {}
+    symbols = names = 0
+    for file in files:
+        _check_time(deadline)
+        readers[file.path] = reader = _read(file, MAX_SYMBOLS - symbols)
+        symbols += len(reader.symbols)
+        names += reader.count_names()
+        _check_names(names)
+    return readers
+
+
+def _check_time(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise CloneError("Reading the code of this repository took too long.")
+
+
+def _check_names(count: int) -> None:
+    if count > MAX_NAMES:
+        raise _too_large(f"{MAX_NAMES:,} calls, imports and variables")
+
+
+def _too_large(what: str) -> CloneError:
+    return CloneError(f"This repository is too large to analyse: it has more than {what}.")
+
+
+def _read(file: SourceFile, max_symbols: int) -> "_Reader":
     if file.language == "other":
-        return _Reader(file)
-    reader = _PythonReader(file) if file.language == "python" else _ScriptReader(file)
+        return _Reader(file, max_symbols)
+    kind = _PythonReader if file.language == "python" else _ScriptReader
+    reader = kind(file, max_symbols)
     source = file.text.removeprefix("\ufeff").encode("utf-8", "replace")
     parser = Parser(_grammar(file.language))
     deadline = time.monotonic() + MAX_PARSE_SECONDS
@@ -231,7 +270,7 @@ def _bound_names(target: Node | None) -> list[str]:
 class _Reader:
     """Collects the symbols, names, imports and calls of one file."""
 
-    def __init__(self, file: SourceFile) -> None:
+    def __init__(self, file: SourceFile, max_symbols: int) -> None:
         self.module = _Scope("module", owner=file.path)
         self.exports = _Scope("object", owner=file.path)  # JavaScript and TypeScript only
         self.symbols: list[_Symbol] = []
@@ -239,6 +278,8 @@ class _Reader:
         self.imports: list[_Import] = []
         self.calls: list[_Name] = []
         self._file = file
+        self._max_symbols = max_symbols
+        self._scopes = [self.module, self.exports]
         self._scope = self.module
         self._branches: Counter[str] = Counter()
         self._times_defined: Counter[str] = Counter()
@@ -260,6 +301,11 @@ class _Reader:
                 complexity=1 + self._branches[symbol.key] if symbol.kind == "function" else 1,
             )
 
+    def count_names(self) -> int:
+        """How much this remembers besides symbols."""
+        names = sum(len(meanings) for scope in self._scopes for meanings in scope.names.values())
+        return names + len(self._scopes) + len(self.imports) + len(self.calls)
+
     def read(self, root: Node) -> None:
         for node in _walk(root):
             handler = self._handlers.get(node.type)
@@ -269,9 +315,13 @@ class _Reader:
                 self._scope = self._scope.parent or self.module
             if self._scope.depth < MAX_NESTING:
                 handler(node)
+        self._bodies.clear()
+        self._extents.clear()
 
     def _define(self, kind: Literal["class", "function"], name: str, node: Node) -> _Scope:
         """Record a symbol and return its body, which is entered later."""
+        if len(self.symbols) >= self._max_symbols:
+            raise _too_large(f"{MAX_SYMBOLS:,} functions and classes")
         body = self._nested(kind, name)
         self._times_defined[body.prefix] += 1
         times = self._times_defined[body.prefix]
@@ -283,7 +333,7 @@ class _Reader:
 
     def _nested(self, kind: Literal["class", "function", "object"], name: str = "") -> _Scope:
         outer = self._scope
-        return _Scope(
+        scope = _Scope(
             kind,
             owner=outer.owner,
             prefix=f"{outer.prefix}.{name}" if outer.prefix and name else name or outer.prefix,
@@ -291,6 +341,8 @@ class _Reader:
             this=outer.this,
             depth=outer.depth + 1,
         )
+        self._scopes.append(scope)
+        return scope
 
     def _enter(self, scope: _Scope, node: Node) -> None:
         scope.end_byte = node.end_byte
@@ -336,8 +388,8 @@ class _Reader:
 
 
 class _PythonReader(_Reader):
-    def __init__(self, file: SourceFile) -> None:
-        super().__init__(file)
+    def __init__(self, file: SourceFile, max_symbols: int) -> None:
+        super().__init__(file, max_symbols)
         self._overloads: set[int] = set()
         self._handlers = {
             "decorated_definition": self._decorated,
@@ -512,8 +564,8 @@ def _property_name(node: Node | None) -> str:
 class _ScriptReader(_Reader):
     """JavaScript and TypeScript, with or without JSX."""
 
-    def __init__(self, file: SourceFile) -> None:
-        super().__init__(file)
+    def __init__(self, file: SourceFile, max_symbols: int) -> None:
+        super().__init__(file, max_symbols)
         self._exported: dict[int, bool] = {}  # declarations, and whether they are the default
         self._reassigned: list[tuple[_Scope, str]] = []
         self._handlers = {
@@ -561,6 +613,7 @@ class _ScriptReader(_Reader):
                 scope = scope.parent
             if scope:
                 scope.names[name].append(None)
+        self._reassigned.clear()
 
     def _head(self, node: Node) -> str:
         return {"this": _THIS, "super": _SUPER}.get(node.type) or super()._head(node)
@@ -868,6 +921,7 @@ class _Resolver:
         """What `name` stands for in this scope, if that is certain."""
         key = (scope, name)
         if key not in self._known:
+            _check_names(len(self._known))
             self._known[key] = None  # the answer for a name that is defined through itself
             if self._hops < MAX_HOPS:
                 self._hops += 1

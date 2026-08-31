@@ -86,6 +86,17 @@ def test_edit_confirm_and_delete(client: TestClient, sign_in: Callable[..., Head
     assert client.get(PROJECTS, headers=headers).json() == []
 
 
+@pytest.mark.parametrize("stack", [["x" * 61], ["Python", ""], ["Python"] * 31])
+def test_a_stack_is_a_short_list_of_short_names(
+    client: TestClient, sign_in: Callable[..., Headers], stack: list[str]
+) -> None:
+    headers = sign_in()
+    url = f"{PROJECTS}/{create(client, headers)['id']}"
+    assert client.patch(url, json={"stack": stack}, headers=headers).status_code == 422
+    longest = {"stack": ["x" * 60] * 30}
+    assert client.patch(url, json=longest, headers=headers).json()["stack"] == longest["stack"]
+
+
 def test_projects_and_repos_are_private_but_reviewers_can_read_repos(
     client: TestClient, sign_in: Callable[..., Headers]
 ) -> None:
@@ -159,4 +170,8 @@ def test_failures_are_explained_without_leaking_details_and_can_be_retried(
 
 
 def test_config_is_public(client: TestClient) -> None:
-    assert client.get("/api/v1/config").json() == {"demo_mode": True, "voice_enabled": False}
+    assert client.get("/api/v1/config").json() == {
+        "demo_mode": True,
+        "voice_enabled": False,
+        "data_sent_to": [],
+    }

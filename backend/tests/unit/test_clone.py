@@ -286,6 +286,18 @@ async def test_too_many_files(origin: Origin, tmp_path: Path) -> None:
     assert not (tmp_path / "out").exists()
 
 
+async def test_too_many_folders(origin: Origin, tmp_path: Path) -> None:
+    origin.commit({f"{n}/a/b/c.py": "x" for n in range(2)})
+    with pytest.raises(CloneError, match="more than 5 folders"):
+        await clone(origin.url, tmp_path / "out", CloneLimits(max_files=5))
+
+
+async def test_paths_too_long_to_be_real_are_not_created(origin: Origin, tmp_path: Path) -> None:
+    origin.commit({"a.py": "x", "d/" * 100 + "b.py": "x"})
+    cloned = await clone(origin.url, tmp_path / "out", CloneLimits(max_files=5))
+    assert files_in(cloned.path) == ["a.py"]
+
+
 async def test_too_many_bytes_to_download(origin: Origin, tmp_path: Path) -> None:
     origin.commit({"old.bin": os.urandom(3_000_000)})
     (origin.work / "old.bin").unlink()

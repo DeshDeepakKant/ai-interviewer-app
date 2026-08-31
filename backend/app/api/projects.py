@@ -8,8 +8,16 @@ from sqlalchemy import select
 from app.api.deps import CurrentUser, QueueDep, SessionDep, limit_by_user
 from app.api.schemas import ProjectCreateIn, ProjectOut, ProjectUpdateIn, RepoLinkIn, RepoOut
 from app.db.models import Project, Repo, Role
-from app.services.projects import DuplicateRepoError, ProjectService, RepoBusyError
+from app.services.projects import (
+    MAX_PROJECTS_PER_ACCOUNT,
+    AccountBusyError,
+    DuplicateRepoError,
+    ProjectService,
+    RepoBusyError,
+    room_for_projects,
+)
 from app.services.repo_analyzer.clone import InvalidRepoUrlError
+from app.services.repo_analyzer.summaries import delete_cached_summaries
 
 router = APIRouter(tags=["projects"])
 
@@ -54,6 +62,12 @@ async def list_projects(user: CurrentUser, session: SessionDep) -> Sequence[Proj
 async def create_project(
     body: ProjectCreateIn, user: CurrentUser, session: SessionDep, service: ServiceDep
 ) -> Project:
+    if not await room_for_projects(session, user.id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"You already have {MAX_PROJECTS_PER_ACCOUNT} projects, the most an account can have. "
+            "Remove one to add another.",
+        )
     project = Project(
         user_id=user.id, name=body.name, description=body.description, confirmed=True, claims=[]
     )
@@ -78,7 +92,10 @@ async def update_project(
 
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(project: OwnProject, session: SessionDep) -> None:
+    owner = project.user_id
     await session.delete(project)
+    await session.flush()
+    await delete_cached_summaries(session, owner)
     await session.commit()
 
 
@@ -114,5 +131,11 @@ async def analyze_repo(
     repo_id: UUID, user: CurrentUser, session: SessionDep, service: ServiceDep
 ) -> Repo:
     repo = await _get_repo(repo_id, user, session, read=False)
-    await service.start_analysis(repo)
+    try:
+        await service.start_analysis(repo, user.id)
+    except AccountBusyError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Another of your projects is being analysed. Start this one when it has finished.",
+        ) from exc
     return repo
