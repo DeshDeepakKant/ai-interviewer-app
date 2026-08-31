@@ -122,6 +122,7 @@ class EmbeddingProvider(Protocol):
 ```
 
 - `LLM_PROVIDER` picks `gemini`, `deepseek` or `fake` (offline, canned replies). Embeddings come from Gemini with either real one, because DeepSeek has no embedding model, so both need `GEMINI_API_KEY`.
+- `LLM_BACKUPS` names services asked in turn when the first cannot answer (`fallback.py`): quota used up, or no reply. A reply that fails the schema twice still fails the step. With a backup, Gemini does not wait for its quota: it tries each key once, then hands over. Embeddings have no backup, because vectors from different models cannot be compared.
 - `GeminiProvider` uses `google-genai` with `response_mime_type="application/json"` and `response_json_schema` (the Pydantic model's JSON Schema). `DeepSeekProvider` uses JSON mode, which enforces no schema, so the schema goes into the system prompt.
 - `checked_json` (`structured.py`) is the same for both: it validates the reply with Pydantic, asks once more with the validation error if it does not match, and records every attempt.
 - Tiers: `fast` for summaries and parsing, `strong` for questions, follow-ups and scoring. Model IDs come from env.

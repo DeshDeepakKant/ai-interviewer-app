@@ -19,10 +19,16 @@ class ModelPrice(BaseModel):
     output: Decimal
 
 
+class BackupModels(BaseModel):
+    fast: str
+    strong: str
+
+
 def _default_prices() -> dict[str, ModelPrice]:
     # https://ai.google.dev/gemini-api/docs/pricing
     table = {
         "gemini-3.5-flash-lite": ("0.30", "2.50"),
+        "gemini-3.6-flash": ("1.50", "7.50"),  # half of that until 2026-12-31
         "gemini-3.8-flash": ("1.50", "7.50"),  # half of that until 2026-12-31
         "gemini-helium": ("1.50", "7.50"),
         "gemini-4-carbon": ("4.00", "20.00"),
@@ -94,6 +100,11 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr = SecretStr("")
     llm_model_fast: str = ""
     llm_model_strong: str = ""
+    # Asked in this order when LLM_PROVIDER cannot answer (quota used up, or no reply), each with
+    # its own models: {"groq": {"fast": "…", "strong": "…"}}. Embeddings have no backup.
+    llm_backups: dict[Literal["gemini", "deepseek", "groq", "openrouter"], BackupModels] = Field(
+        default_factory=dict
+    )
     llm_thinking_level: Literal["minimal", "low", "medium", "high", "xhigh"] | None = None
     llm_prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)
     # Model calls stop once those of the last 24 hours have cost this much, whoever made them

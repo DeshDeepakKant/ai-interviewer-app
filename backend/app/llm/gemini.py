@@ -45,11 +45,14 @@ DAILY_QUOTA_USED_UP = (
 
 
 def create_client(
-    api_key: str, http_options: types.HttpOptions | None = None, attempts: int = 5
+    api_key: str,
+    http_options: types.HttpOptions | None = None,
+    attempts: int = 5,
+    timeout_ms: int = REQUEST_TIMEOUT_MS,
 ) -> genai.Client:
     """A client that retries network errors and those in RETRIED with exponential backoff."""
     options = http_options or types.HttpOptions()
-    options.timeout = REQUEST_TIMEOUT_MS
+    options.timeout = timeout_ms
     options.retry_options = options.retry_options or types.HttpRetryOptions(attempts=attempts)
     options.retry_options.http_status_codes = RETRIED
     return genai.Client(api_key=api_key, vertexai=False, http_options=options)
@@ -115,8 +118,10 @@ class GeminiProvider:
         recorder: CallRecorder,
         thinking_level: str | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        quota_waits: int = QUOTA_WAITS,
     ) -> None:
         self._client = client
+        self._quota_waits = quota_waits
         self._models = models
         self._prices = prices
         self._recorder = recorder
@@ -149,7 +154,8 @@ class GeminiProvider:
         )
 
         in_interview = context is not None and context.interview_id is not None
-        waits_left = INTERVIEW_QUOTA_WAITS if in_interview else QUOTA_WAITS
+        limit = INTERVIEW_QUOTA_WAITS if in_interview else QUOTA_WAITS
+        waits_left = min(limit, self._quota_waits)
 
         async def request(text: str) -> types.GenerateContentResponse:
             nonlocal waits_left
