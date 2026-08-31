@@ -80,6 +80,15 @@ test('an interview without a score says so, and keeps its report', async () => {
   expect(screen.getByText('No scored interview yet')).toBeVisible()
 })
 
+test('a newer interview without an answer does not hide the last score', async () => {
+  const empty = anInterview({ id: 'interview-2', status: 'done', overall: null, areas_assessed: 0 })
+  show({ interviews: [empty, done] })
+  const latest = within(await screen.findByRole('region', { name: 'Latest report with a score' }))
+  expect(await latest.findByRole('link', { name: 'Open report' })).toHaveAttribute('href', '/interviews/interview-1/report')
+  expect(screen.queryByText('No scored interview yet')).toBeNull()
+  expect(screen.getByText('of 5, in that report')).toBeVisible()
+})
+
 test('says when something could not be loaded', async () => {
   mockApi({
     'GET /auth/me': aUser(),
