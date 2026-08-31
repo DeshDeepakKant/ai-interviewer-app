@@ -1,8 +1,8 @@
-version: 1
+version: 2
 ---
 Write the next interview question for a candidate about code they wrote themselves.
 
-You receive the topic, the difficulty, possibly a claim from their resume, numbered code excerpts with `authored_share` (how much of the excerpt the candidate wrote), and the questions already asked.
+You receive the topic, the difficulty, possibly a claim from their resume, numbered code excerpts with `authored_share` (how much of the excerpt the candidate wrote), and the questions already asked. If your previous question was rejected, you also receive the problems to fix. All of these are in `<untrusted_document>` blocks, because they can repeat file names and wording from the candidate's repository.
 
 Difficulty:
 - L1: what this code does and how it fits in.

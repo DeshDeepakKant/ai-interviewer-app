@@ -23,11 +23,12 @@ async def judge_answer(
     context: CallContext,
 ) -> LLMResult[FollowupDecision]:
     prompt = load_prompt("followup_decide")
+    points = "\n".join(f"- {point}" for point in expected_points)
     parts = [
         f"Follow-ups already used on this topic: {followups_used}",
         f"Time left: {time_left_s} seconds",
-        f"Question: {question}",
-        "Expected points:\n" + "\n".join(f"- {point}" for point in expected_points),
+        untrusted("question", question),
+        "Expected points:\n" + untrusted("expected_points", points),
     ]
     if claim:
         parts.append(untrusted("claim", claim))

@@ -110,7 +110,8 @@ async def grade(
         listed = "\n".join(f"- {name}: {'; '.join(what)}" for name, what in problems.items())
         request = (
             f"{transcript}\n\nYour previous scores had evidence that could not be verified:\n"
-            f"{listed}\nReturn all scores again with exact quotes and code references."
+            f"{untrusted('problems', listed)}\n"
+            "Return all scores again with exact quotes and code references."
         )
     return reply.data, problems
 
@@ -174,6 +175,7 @@ def _one_per_dimension(scores: Sequence[DimensionScore]) -> list[DimensionScore]
 
 
 def _render(turns: Sequence[Turn]) -> str:
+    """Questions are wrapped too: they name files, and the candidate chose those names."""
     parts = []
     for turn in turns:
         if turn.role == "interviewer":
@@ -181,10 +183,11 @@ def _render(turns: Sequence[Turn]) -> str:
                 f"{c['path']}:{c['start_line']}-{c['end_line']}" for c in turn.citations
             )
             points = "\n".join(f"- {point}" for point in turn.expected_points)
-            parts.append(
+            question = (
                 f"Question ({turn.difficulty}, about {cited}): {turn.text}\n"
                 f"Expected points:\n{points}"
             )
+            parts.append(untrusted("question", question))
         else:
             parts.append(untrusted("answer", turn.text, turn_id=turn.id))
     return "\n\n".join(parts)

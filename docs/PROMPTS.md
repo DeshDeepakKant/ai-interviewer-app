@@ -1,6 +1,6 @@
 # Prompt designs
 
-Each prompt lives in `backend/app/llm/prompts/<id>.md`: a `version: N` line, a `---` line, then the instructions. All five prompts are at version 1. The schemas below are Pydantic models in `backend/app/llm/schemas.py`; the Gemini adapter passes their JSON Schema as `response_json_schema` and re-validates the reply with Pydantic.
+Each prompt lives in `backend/app/llm/prompts/<id>.md`: a `version: N` line, a `---` line, then the instructions. `question_gen`, `followup_decide` and `rubric_score` are at version 2, the other two at version 1. Version 2 says that questions, expected points and retry problems also arrive in `<untrusted_document>` blocks: they can repeat file names and wording from the candidate's repo. The schemas below are Pydantic models in `backend/app/llm/schemas.py`; Gemini gets their JSON Schema as `response_json_schema`, and DeepSeek, whose JSON mode enforces no schema, gets it at the end of the system prompt. `backend/app/llm/structured.py` validates every reply with Pydantic, whichever model wrote it.
 
 Shared system preamble (`prompts/_preamble.md`, prepended to every prompt by `load_prompt`):
 
@@ -56,7 +56,7 @@ Code checks that every citation lies inside a provided chunk the candidate mostl
 
 ## 4. `followup_decide` (tier: strong, temperature 0)
 
-Input: question, expected_points, the resume claim (if any, as `<untrusted_document type="claim">`), the candidate's answer (as `<untrusted_document type="answer">`), followups_used on this topic, time left.
+Input: question (as `<untrusted_document type="question">`), expected_points (as `<untrusted_document type="expected_points">`), the resume claim (if any, as `<untrusted_document type="claim">`), the candidate's answer (as `<untrusted_document type="answer">`), followups_used on this topic, time left.
 
 ```json
 {
@@ -77,7 +77,7 @@ Code enforces: `followups_used ≥ 2` → `next_topic` regardless of the model's
 
 ## 5. `rubric_score` (tier: strong, temperature 0)
 
-Input: full transcript with questions, their citations and expected_points, and each answer as `<untrusted_document type="answer" turn_id="...">`; the rubric is in the prompt. Score each dimension the interview covered 1–4, at most one score per dimension. Dimensions it did not cover are left out, so the report omits them. If no answer was given, no call is made and the report is `insufficient_evidence`.
+Input: full transcript: each question with its citations and expected_points as `<untrusted_document type="question">`, and each answer as `<untrusted_document type="answer" turn_id="...">`; the rubric is in the prompt. Score each dimension the interview covered 1–4, at most one score per dimension. Dimensions it did not cover are left out, so the report omits them. If no answer was given, no call is made and the report is `insufficient_evidence`.
 
 Rubric dimensions: `code_understanding`, `design_reasoning`, `tradeoffs_and_limitations`, `debugging_and_testing`, `claim_substantiation`.
 Rubric note (in prompt): "Score demonstrated understanding only. Ignore accent, grammar, fluency, filler words and transcription errors. Authorship signals are not part of any score."
