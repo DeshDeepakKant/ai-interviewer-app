@@ -1,4 +1,4 @@
-# One image for hosting: the API serving the built web client, and the worker.
+# One image for hosting: the API serving the built web client, and the worker (docs/DEPLOY.md).
 # Build from the repo root: docker build -f deploy/Dockerfile .
 # Keep the second stage in step with backend/Dockerfile, which is the development image.
 
@@ -34,6 +34,9 @@ RUN python -c "from tree_sitter_language_pack import PackConfig, pack_with_confi
 COPY backend/alembic.ini ./
 COPY backend/alembic ./alembic
 COPY backend/app ./app
+# The user below cannot write here, so without this every start would compile them again
+RUN python -m compileall -q alembic app
+COPY deploy/start.sh ./
 COPY --from=web /web/dist ./web
 ENV WEB_DIST=/srv/web
 
@@ -41,5 +44,5 @@ RUN useradd --system --no-create-home app
 USER app
 
 EXPOSE 8000
-# Hosts set PORT; locally it is 8000. The worker overrides this command.
-CMD ["sh", "-c", "exec uvicorn --factory app.main:create_app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
+# Hosts set PORT; locally it is 8000. A separate worker overrides this command.
+CMD ["sh", "start.sh"]

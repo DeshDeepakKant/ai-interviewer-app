@@ -14,7 +14,7 @@ from app.db.session import get_engine
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
-CHECK_TIMEOUT_S = 2.0
+CHECK_TIMEOUT_S = 4.0  # hosts such as Render give the whole answer 5 seconds
 
 
 class Health(BaseModel):
