@@ -195,7 +195,7 @@ function ScoreOverview({ scores }: { scores: Score[] }) {
             <a href={`#score-${key}`} className="group block rounded-chip py-1.5">
               <span className="flex items-baseline justify-between gap-4">
                 <span className="font-[550] group-hover:underline">{title}</span>
-                <span className={score ? 'tabular-nums' : 'text-muted'}>
+                <span className={score ? 'shrink-0 tabular-nums' : 'shrink-0 text-muted'}>
                   {score ? `${score.score} of ${MAX_SCORE}` : 'Not assessed'}
                 </span>
               </span>
