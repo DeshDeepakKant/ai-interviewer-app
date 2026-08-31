@@ -6,10 +6,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
-from app.db.models import Interview, Repo, RepoJob, Resume
-from app.llm.provider import LLMError
+from app.db.models import Interview, RefreshToken, Repo, RepoJob, Resume
+from app.llm.provider import LLMBudgetError, LLMError, LLMQuotaError
 from app.runtime import Runtime
 from app.services.repo_analyzer.clone import CloneError
 from app.services.resume_parser import parse_resume as run_resume_parser
@@ -23,7 +23,7 @@ ABANDONED_GRACE = timedelta(minutes=10)
 
 def describe_failure(exc: BaseException) -> str:
     """A message that is safe and useful to show the candidate."""
-    if isinstance(exc, CloneError):
+    if isinstance(exc, CloneError | LLMBudgetError | LLMQuotaError):
         return str(exc)
     if isinstance(exc, LLMError):
         return "The AI service did not give a usable answer. Try again in a few minutes."
@@ -41,7 +41,9 @@ async def parse_resume(ctx: Context, resume_id: str) -> None:
         resume.status = "parsing"
         await session.commit()
         try:
-            await run_resume_parser(session, resume.id, runtime.llm, runtime.cipher)
+            await run_resume_parser(
+                session, resume.id, runtime.llm, runtime.embeddings, runtime.cipher
+            )
         except Exception as exc:
             logger.exception("resume %s could not be parsed", resume_id)
             await session.rollback()
@@ -98,33 +100,38 @@ async def score_interview(ctx: Context, interview_id: str) -> None:
 
 
 async def finish_abandoned_interviews(ctx: Context) -> None:
-    """Close interviews whose candidate left, and re-queue scoring jobs that got lost."""
+    """Close interviews whose candidate left, and run scoring jobs that got lost."""
     runtime: Runtime = ctx["runtime"]
     now = datetime.now(UTC)
     async with runtime.session_factory() as session:
+        # Touching the row claims it, so the next run does not start the same scoring again
+        lost = await session.scalars(
+            update(Interview)
+            .where(Interview.status == "scoring", Interview.updated_at <= now - ABANDONED_GRACE)
+            .values(updated_at=now)
+            .returning(Interview.id)
+        )
+        to_score = list(lost)
         open_interviews = await session.scalars(
             select(Interview).where(Interview.status == "active").with_for_update(skip_locked=True)
         )
         for interview in open_interviews:
             started = interview.started_at or interview.created_at
-            if started + timedelta(seconds=interview.time_limit_s) + ABANDONED_GRACE < now:
-                # Backdated to the real end, so the query below picks it up straight away
-                interview.status = "scoring"
-                interview.ended_at = started + timedelta(seconds=interview.time_limit_s)
+            ended = started + timedelta(seconds=interview.time_limit_s)
+            if ended + ABANDONED_GRACE < now:
+                interview.status, interview.ended_at = "scoring", ended
+                to_score.append(interview.id)
         await session.commit()
-        waiting = await session.scalars(
-            select(Interview.id).where(
-                Interview.status == "scoring", Interview.ended_at <= now - ABANDONED_GRACE
-            )
-        )
-        stuck = list(waiting)
-    for interview_id in stuck:
+    for interview_id in to_score:
         await score_interview(ctx, str(interview_id))
 
 
-async def delete_expired_resumes(ctx: Context) -> None:
+async def delete_expired(ctx: Context) -> None:
+    """Resumes past their retention period, and sessions that can no longer be used."""
     runtime: Runtime = ctx["runtime"]
-    cutoff = datetime.now(UTC) - runtime.settings.resume_retention
+    now = datetime.now(UTC)
     async with runtime.session_factory() as session:
-        await session.execute(delete(Resume).where(Resume.created_at < cutoff))
+        retained_since = now - runtime.settings.resume_retention
+        await session.execute(delete(Resume).where(Resume.created_at < retained_since))
+        await session.execute(delete(RefreshToken).where(RefreshToken.expires_at < now))
         await session.commit()
