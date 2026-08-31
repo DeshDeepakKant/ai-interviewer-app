@@ -8,7 +8,8 @@ migrations, then starts the server.
 Postgres and a Key Value queue (Redis). Render has no free plan for background workers, so the
 worker runs inside the web service.
 
-Status: tested locally with the limits of the free plan. No hosted deployment has been made yet.
+Status: live since 2026-12-29 at https://ai-interviewer-dpfz.onrender.com, in demo mode. The first
+deployment took about three minutes, and the rate limit check below passed.
 
 ## What free means
 
@@ -36,7 +37,7 @@ beginning. An analysis is stopped after 45 minutes.
 2. Render asks for three values. Leave all three empty for the demo mode, which uses canned replies
    and costs nothing. To start with real models, fill them in as described below.
 3. Choose **Deploy Blueprint**. The first build takes a few minutes.
-4. Open the address of the `ai-interviewer` service.
+4. Open the address of the `ai-interviewer` service. Render may add a few letters to the names.
 5. In the service's **Environment** page, copy `DATA_ENCRYPTION_KEY` to a safe place. Without it,
    stored resumes cannot be read.
 
@@ -92,7 +93,7 @@ visitors could make addresses up and guess passwords without a limit. On Render 
 Run this after the first deployment, with your own address:
 
 ```sh
-URL=https://ai-interviewer.onrender.com
+URL=https://ai-interviewer-dpfz.onrender.com
 login() {
   curl -s -o /dev/null -w '%{http_code}\n' "$URL/api/v1/auth/login" "$@" \
     -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"wrong password"}'
